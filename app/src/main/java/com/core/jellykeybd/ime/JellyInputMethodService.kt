@@ -1,5 +1,6 @@
 package com.core.jellykeybd.ime
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -7,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -30,6 +32,14 @@ class JellyInputMethodService : InputMethodService() {
     private lateinit var repository: PreferencesRepository
     private var preferences = KeyboardPreferences()
     private val session = InputSession()
+    private lateinit var clipboard: ClipboardManager
+    private lateinit var clipboardHistory: ClipboardHistory
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+        if (info == null || clipboardAllowed(info)) {
+            val clips = clipboardHistory.capture()
+            keyboard?.updateClipboard(clips)
+        }
+    }
     private var keyboard: KeyboardView? = null
     private var preferredLanguage = Board.KOREAN
     private val mode = KeyboardMode()
@@ -40,6 +50,9 @@ class JellyInputMethodService : InputMethodService() {
 
     override fun onCreate() {
         super.onCreate()
+        clipboard = getSystemService(ClipboardManager::class.java)
+        clipboardHistory = ClipboardHistory(clipboard)
+        clipboard.addPrimaryClipChangedListener(clipboardListener)
         repository = PreferencesRepository(this)
         scope.launch {
             repository.values.collect {
@@ -54,6 +67,7 @@ class JellyInputMethodService : InputMethodService() {
         return KeyboardView(
             this,
             ::handleKey,
+            clipboardHistory::capture,
             { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             { profile, placement, generation ->
                 scope.launch {
@@ -77,6 +91,7 @@ class JellyInputMethodService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         session.start(attribute)
         info = attribute
+        keyboard?.closePanel()
         if (!restarting) {
             mode.reset(boardFor(attribute), preferredLanguage)
             shifted = false
@@ -85,12 +100,14 @@ class JellyInputMethodService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        keyboard?.closePanel()
         keyboard?.stopInput()
         session.finish(currentInputConnection)
         super.onFinishInputView(finishingInput)
     }
 
     override fun onFinishInput() {
+        keyboard?.closePanel()
         keyboard?.stopInput()
         session.finish(currentInputConnection)
         info = null
@@ -115,12 +132,29 @@ class JellyInputMethodService : InputMethodService() {
         outInsets.touchableRegion.set(touchBounds)
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && keyboard?.hasOpenPanel == true) {
+            event.startTracking()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking && keyboard?.hasOpenPanel == true) {
+            if (!event.isCanceled) keyboard?.closePanel()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         keyboard?.configurationChanged()
     }
 
     override fun onDestroy() {
+        clipboard.removePrimaryClipChangedListener(clipboardListener)
         scope.cancel()
         super.onDestroy()
     }
@@ -139,6 +173,10 @@ class JellyInputMethodService : InputMethodService() {
                     updateKeyboard()
                 }
             }
+            KeyAction.PASTE_CLIP -> if (clipboardAllowed(info)) {
+                session.text(connection, key.value)
+                keyboard?.closePanel()
+            }
             KeyAction.VOWEL -> session.vowel(connection, key.value.single())
             KeyAction.CONSONANT -> session.consonant(connection, key.value, preferences.tapInterval.toLong())
             KeyAction.DELETE -> session.delete(connection)
@@ -156,7 +194,8 @@ class JellyInputMethodService : InputMethodService() {
                 shifted = false
                 updateKeyboard()
             }
-            KeyAction.PICKER, KeyAction.PUNCTUATION -> Unit
+            KeyAction.PICKER, KeyAction.PUNCTUATION, KeyAction.PANEL_PAGE,
+            KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL -> Unit
         }
     }
 
@@ -175,7 +214,20 @@ class JellyInputMethodService : InputMethodService() {
                 else -> "↵"
             }
         }
-        keyboard?.setBoard(mode, shifted, label)
+        keyboard?.setBoard(mode, shifted, label, clipboardAllowed(current))
+    }
+
+    private fun clipboardAllowed(editor: EditorInfo?): Boolean {
+        val input = editor?.inputType ?: return false
+        if (editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return false
+        val variation = input and InputType.TYPE_MASK_VARIATION
+        return when (input and InputType.TYPE_MASK_CLASS) {
+            InputType.TYPE_CLASS_TEXT -> variation != InputType.TYPE_TEXT_VARIATION_PASSWORD &&
+                variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD &&
+                variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation != InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> input != InputType.TYPE_NULL
+        }
     }
 
     private fun boardFor(editor: EditorInfo?): Board {

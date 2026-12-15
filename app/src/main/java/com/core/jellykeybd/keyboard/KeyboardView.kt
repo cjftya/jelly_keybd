@@ -10,6 +10,8 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -33,6 +35,7 @@ import kotlin.math.roundToInt
 internal class KeyboardView(
     context: Context,
     private val onKey: (Key) -> Unit,
+    private val clipboardItems: () -> List<String>,
     private val onSettings: () -> Unit,
     private val onPlacement: (String, SavedPlacement?, Int) -> Unit
 ) : View(context) {
@@ -56,11 +59,17 @@ internal class KeyboardView(
     private val reset = RectF()
     private val settings = RectF()
     private val picker = RectF()
+    private val emoji = RectF()
+    private val clipboard = RectF()
     private val move = RectF()
     private val scratch = RectF()
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val targets = mutableListOf<Target>()
     private var rows = keyboardRows(KeyboardMode(), false, "↵")
+    private var activePanel: KeyboardPanel? = null
+    private var panelPage = 0
+    private var clips = emptyList<String>()
+    private var clipboardAvailable = false
     private var punctuationPopup: PopupWindow? = null
     private var pressed = -1
     private var toolPressed = 0
@@ -91,6 +100,8 @@ internal class KeyboardView(
             reset.contains(x, y) -> RESET_ID
             settings.contains(x, y) -> SETTINGS_ID
             picker.contains(x, y) -> PICKER_ID
+            emoji.contains(x, y) -> EMOJI_ID
+            clipboardAvailable && clipboard.contains(x, y) -> CLIPBOARD_ID
             else -> targets.indexOfFirst { it.bounds.contains(x, y) }.takeIf { it >= 0 } ?: INVALID_ID
         }
 
@@ -100,6 +111,8 @@ internal class KeyboardView(
                 ids.add(RESET_ID)
                 ids.add(SETTINGS_ID)
                 ids.add(PICKER_ID)
+                ids.add(EMOJI_ID)
+                if (clipboardAvailable) ids.add(CLIPBOARD_ID)
             }
         }
 
@@ -110,6 +123,8 @@ internal class KeyboardView(
                 RESET_ID -> reset
                 SETTINGS_ID -> settings
                 PICKER_ID -> picker
+                EMOJI_ID -> emoji
+                CLIPBOARD_ID -> clipboard
                 else -> target?.bounds ?: RectF()
             }
             val rectangle = Rect()
@@ -119,6 +134,8 @@ internal class KeyboardView(
                 RESET_ID -> "키보드 크기와 위치 초기화"
                 SETTINGS_ID -> "키보드 설정"
                 PICKER_ID -> "입력기 선택"
+                EMOJI_ID -> "이모지 목록"
+                CLIPBOARD_ID -> "클립보드 목록"
                 else -> when (target?.key?.action) {
                     KeyAction.DELETE -> "삭제"
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
@@ -126,12 +143,20 @@ internal class KeyboardView(
                     KeyAction.SPACE -> "공백"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
+                    KeyAction.PANEL_PAGE -> if (target.key.value == "-1") "이전 페이지" else "다음 페이지"
+                    KeyAction.CLOSE_PANEL -> "키보드로 돌아가기"
                     KeyAction.RETURN_TO_LETTERS -> "문자 키보드로 돌아가기"
                     else -> target?.key?.label ?: ""
                 }
             }
+            if (target?.key?.action == KeyAction.PANEL_STATUS) {
+                node.className = "android.widget.TextView"
+                return
+            }
             node.className = "android.widget.Button"
             node.isClickable = true
+            node.isSelected = (id == EMOJI_ID && activePanel == KeyboardPanel.EMOJI) ||
+                (id == CLIPBOARD_ID && activePanel == KeyboardPanel.CLIPBOARD)
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
             target?.key?.alternate?.let { alternate ->
                 node.isLongClickable = true
@@ -152,6 +177,8 @@ internal class KeyboardView(
                 RESET_ID -> resetPlacement()
                 SETTINGS_ID -> onSettings()
                 PICKER_ID -> openInputPicker()
+                EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
+                CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
                 else -> activate(targets.getOrNull(id) ?: return false)
             }
             return true
@@ -162,11 +189,44 @@ internal class KeyboardView(
         ViewCompat.setAccessibilityDelegate(this, accessibility)
     }
 
-    fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String) {
+    fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String, canUseClipboard: Boolean) {
+        clipboardAvailable = canUseClipboard
+        if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
         punctuationPopup?.dismiss()
         rows = keyboardRows(mode, shifted, enterLabel)
         buildTargets()
         invalidate()
+    }
+
+    val hasOpenPanel: Boolean get() = activePanel != null
+
+    fun closePanel() {
+        if (activePanel == null) return
+        activePanel = null
+        clips = emptyList()
+        stopInput()
+        buildTargets()
+    }
+
+    fun updateClipboard(items: List<String>) {
+        if (activePanel != KeyboardPanel.CLIPBOARD || clips == items) return
+        clips = items
+        panelPage = panelPage.coerceAtMost(panelPageCount(KeyboardPanel.CLIPBOARD, clips.size) - 1)
+        stopInput()
+        buildTargets()
+    }
+
+    private fun togglePanel(panel: KeyboardPanel) {
+        if (activePanel == panel) {
+            closePanel()
+            return
+        }
+        if (panel == KeyboardPanel.CLIPBOARD && !clipboardAvailable) return
+        clips = if (panel == KeyboardPanel.CLIPBOARD) clipboardItems() else emptyList()
+        panelPage = 0
+        activePanel = panel
+        stopInput()
+        buildTargets()
     }
 
     fun setPreferences(value: KeyboardPreferences) {
@@ -263,16 +323,21 @@ internal class KeyboardView(
         val edge = dp(12f)
         val toolHeight = dp(36f)
         toolbar.set(panel.left + edge, panel.top.toFloat(), panel.right - edge, panel.top + toolHeight)
-        val actionWidth = dp(42f)
-        reset.set(toolbar.left, toolbar.top, toolbar.left + actionWidth, toolbar.bottom)
-        picker.set(reset.right, toolbar.top, reset.right + actionWidth, toolbar.bottom)
-        settings.set(toolbar.right - actionWidth, toolbar.top, toolbar.right, toolbar.bottom)
-        move.set(toolbar.centerX() - dp(34f), toolbar.top, toolbar.centerX() + dp(34f), toolbar.bottom)
-        val heightWeight = rows.sumOf { it.heightWeight.toDouble() }.toFloat()
+        val actionWidth = minOf(dp(44f), toolbar.width() / 6f)
+        val buttonTop = toolbar.top + dp(6f)
+        emoji.set(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom)
+        clipboard.set(emoji.right, buttonTop, emoji.right + actionWidth, toolbar.bottom)
+        settings.set(toolbar.right - actionWidth, buttonTop, toolbar.right, toolbar.bottom)
+        picker.set(settings.left - actionWidth, buttonTop, settings.left, toolbar.bottom)
+        reset.set(picker.left - actionWidth, buttonTop, picker.left, toolbar.bottom)
+        // The move handle takes the remaining space between the two groups of buttons.
+        move.set(clipboard.right, buttonTop, reset.left, toolbar.bottom)
+        val visibleRows = activePanel?.let { panelRows(it, panelPage, clips) } ?: rows
+        val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
         val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
         targets.clear()
         var y = toolbar.bottom
-        for (row in rows) {
+        for (row in visibleRows) {
             val widthWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat() + 2 * row.sideInset
             val unitWidth = toolbar.width() / widthWeight
             val rowHeight = heightUnit * row.heightWeight
@@ -303,17 +368,20 @@ internal class KeyboardView(
         canvas.drawRoundRect(scratch, dp(14f), dp(14f), paint)
         paint.color = accent
         val center = move.centerX()
-        canvas.drawRoundRect(center - dp(17f), move.centerY() - dp(2f),
-            center + dp(17f), move.centerY() + dp(2f), dp(2f), dp(2f), paint)
+        val handleRadius = minOf(dp(17f), move.width() / 2f - dp(3f)).coerceAtLeast(0f)
+        canvas.drawRoundRect(center - handleRadius, move.centerY() - dp(2f),
+            center + handleRadius, move.centerY() + dp(2f), dp(2f), dp(2f), paint)
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
         label(canvas, "↺", reset, accent, dp(20f))
         label(canvas, "⚙", settings, accent, dp(19f))
         label(canvas, "◎", picker, accent, dp(19f))
+        drawPanelButton(canvas, emoji, KeyboardPanel.EMOJI, accent, utility)
+        if (clipboardAvailable) drawPanelButton(canvas, clipboard, KeyboardPanel.CLIPBOARD, accent, utility)
         targets.forEachIndexed { index, target ->
             val action = target.key.action
             val primary = action == KeyAction.TEXT || action == KeyAction.CONSONANT ||
-                action == KeyAction.VOWEL || action == KeyAction.SPACE
+                action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             paint.color = when {
                 index == pressed -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
                 primary -> keyColor
@@ -321,10 +389,22 @@ internal class KeyboardView(
             }
             scratch.set(target.bounds)
             scratch.inset(dp(2f), dp(2f))
-            canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+            if (action != KeyAction.PANEL_STATUS) canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
             val size = if (primary) dp(20f) else dp(15f)
-            label(canvas, target.key.label, target.bounds, text,
-                minOf(size * preferences.fontScale, target.bounds.height() * .6f))
+            val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
+            if (action == KeyAction.PASTE_CLIP) {
+                paint.color = text
+                paint.typeface = Typeface.DEFAULT
+                paint.textSize = textSize
+                paint.textAlign = Paint.Align.LEFT
+                val inset = dp(12f)
+                val preview = TextUtils.ellipsize(target.key.label, paint,
+                    (target.bounds.width() - 2 * inset).coerceAtLeast(1f), TextUtils.TruncateAt.END)
+                canvas.drawText(preview, 0, preview.length, target.bounds.left + inset,
+                    target.bounds.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
+            } else {
+                label(canvas, target.key.label, target.bounds, text, textSize)
+            }
             target.key.alternate?.let { alternate ->
                 paint.color = if (dark) 0xffb8adc8.toInt() else 0xff645d70.toInt()
                 paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)
@@ -332,6 +412,29 @@ internal class KeyboardView(
                 canvas.drawText(alternate, scratch.right - dp(5f), scratch.top + dp(3f) - paint.ascent(), paint)
             }
         }
+    }
+
+    private fun drawPanelButton(canvas: Canvas, bounds: RectF, menu: KeyboardPanel, accent: Int, utility: Int) {
+        val x = bounds.centerX()
+        val y = bounds.centerY()
+        if (activePanel == menu) {
+            paint.color = utility
+            canvas.drawCircle(x, y, dp(13f), paint)
+        }
+        paint.color = accent
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1.6f)
+        if (menu == KeyboardPanel.EMOJI) {
+            canvas.drawCircle(x, y, dp(8f), paint)
+            canvas.drawArc(x - dp(4f), y - dp(3f), x + dp(4f), y + dp(4f), 15f, 150f, false, paint)
+            paint.style = Paint.Style.FILL
+            canvas.drawCircle(x - dp(2.8f), y - dp(2f), dp(1f), paint)
+            canvas.drawCircle(x + dp(2.8f), y - dp(2f), dp(1f), paint)
+        } else {
+            canvas.drawRoundRect(x - dp(6.5f), y - dp(7f), x + dp(6.5f), y + dp(8f), dp(2f), dp(2f), paint)
+            canvas.drawRoundRect(x - dp(3f), y - dp(8f), x + dp(3f), y - dp(4f), dp(1f), dp(1f), paint)
+        }
+        paint.style = Paint.Style.FILL
     }
 
     private fun drawEdgeGrip(canvas: Canvas, x: Float) {
@@ -363,24 +466,16 @@ internal class KeyboardView(
                 downY = event.rawY
                 val edge = dp(12f)
                 val top = event.y < toolbar.bottom
+                toolPressed = toolbarActionAt(event.x, event.y)
                 grip = when {
                     event.x < panel.left + edge -> if (top) Grip.TOP_LEFT else Grip.LEFT
                     event.x > panel.right - edge -> if (top) Grip.TOP_RIGHT else Grip.RIGHT
                     move.contains(event.x, event.y) -> Grip.MOVE
-                    event.y < panel.top + dp(8f) -> Grip.TOP
-                    reset.contains(event.x, event.y) || settings.contains(event.x, event.y) ||
-                        picker.contains(event.x, event.y) -> null
+                    toolPressed != 0 -> null
                     top -> Grip.TOP
                     else -> null
                 }
                 dragStart = placement
-                toolPressed = when {
-                    grip != null -> 0
-                    reset.contains(event.x, event.y) -> RESET_ID
-                    settings.contains(event.x, event.y) -> SETTINGS_ID
-                    picker.contains(event.x, event.y) -> PICKER_ID
-                    else -> 0
-                }
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
                 consumedPress = false
                 if (pressed >= 0) {
@@ -420,12 +515,15 @@ internal class KeyboardView(
                     val current = checkNotNull(placement)
                     localPlacement = geometry?.save(current)
                     onPlacement(profile, localPlacement, preferences.resetGeneration)
-                } else if (toolPressed == RESET_ID && reset.contains(event.x, event.y)) {
-                    resetPlacement()
-                } else if (toolPressed == SETTINGS_ID && settings.contains(event.x, event.y)) {
-                    onSettings()
-                } else if (toolPressed == PICKER_ID && picker.contains(event.x, event.y)) {
-                    openInputPicker()
+                } else if (toolPressed != 0 && toolPressed == toolbarActionAt(event.x, event.y)) {
+                    haptic()
+                    when (toolPressed) {
+                        RESET_ID -> resetPlacement()
+                        SETTINGS_ID -> onSettings()
+                        PICKER_ID -> openInputPicker()
+                        EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
+                        CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
+                    }
                 } else if (target != null && !consumedPress) {
                     stopInput()
                     activate(target)
@@ -441,7 +539,31 @@ internal class KeyboardView(
         return true
     }
 
+    private fun toolbarActionAt(x: Float, y: Float) = when {
+        emoji.contains(x, y) -> EMOJI_ID
+        clipboardAvailable && clipboard.contains(x, y) -> CLIPBOARD_ID
+        reset.contains(x, y) -> RESET_ID
+        picker.contains(x, y) -> PICKER_ID
+        settings.contains(x, y) -> SETTINGS_ID
+        else -> 0
+    }
+
     private fun activate(target: Target) {
+        when (target.key.action) {
+            KeyAction.PANEL_PAGE -> {
+                val menu = activePanel ?: return
+                panelPage = (panelPage + target.key.value.toInt()).mod(panelPageCount(menu, clips.size))
+                buildTargets()
+                invalidate()
+                return
+            }
+            KeyAction.PANEL_STATUS -> return
+            KeyAction.CLOSE_PANEL -> {
+                closePanel()
+                return
+            }
+            else -> Unit
+        }
         if (target.key.action != KeyAction.PUNCTUATION) {
             onKey(target.key)
             return
@@ -522,6 +644,7 @@ internal class KeyboardView(
 
     override fun onDetachedFromWindow() {
         cancelGesture()
+        closePanel()
         super.onDetachedFromWindow()
     }
 
@@ -531,5 +654,7 @@ internal class KeyboardView(
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
         const val PICKER_ID = 1002
+        const val EMOJI_ID = 1003
+        const val CLIPBOARD_ID = 1004
     }
 }
