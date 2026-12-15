@@ -8,11 +8,16 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.PopupWindow
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -55,7 +60,8 @@ internal class KeyboardView(
     private val scratch = RectF()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val targets = mutableListOf<Target>()
-    private var rows = keyboardRows(Board.KOREAN, false, "↵")
+    private var rows = keyboardRows(KeyboardMode(), false, "↵")
+    private var punctuationPopup: PopupWindow? = null
     private var pressed = -1
     private var toolPressed = 0
     private var grip: Grip? = null
@@ -118,6 +124,9 @@ internal class KeyboardView(
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
                     KeyAction.SHIFT -> "대문자 전환"
                     KeyAction.SPACE -> "공백"
+                    KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
+                    KeyAction.PUNCTUATION -> "빠른 구두점"
+                    KeyAction.RETURN_TO_LETTERS -> "문자 키보드로 돌아가기"
                     else -> target?.key?.label ?: ""
                 }
             }
@@ -143,7 +152,7 @@ internal class KeyboardView(
                 RESET_ID -> resetPlacement()
                 SETTINGS_ID -> onSettings()
                 PICKER_ID -> openInputPicker()
-                else -> onKey(targets.getOrNull(id)?.key ?: return false)
+                else -> activate(targets.getOrNull(id) ?: return false)
             }
             return true
         }
@@ -153,8 +162,9 @@ internal class KeyboardView(
         ViewCompat.setAccessibilityDelegate(this, accessibility)
     }
 
-    fun setBoard(board: Board, shifted: Boolean, enterLabel: String) {
-        rows = keyboardRows(board, shifted, enterLabel)
+    fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String) {
+        punctuationPopup?.dismiss()
+        rows = keyboardRows(mode, shifted, enterLabel)
         buildTargets()
         invalidate()
     }
@@ -404,7 +414,7 @@ internal class KeyboardView(
                 }
             }
             MotionEvent.ACTION_UP -> {
-                val key = targets.getOrNull(pressed)?.takeIf { it.bounds.contains(event.x, event.y) }?.key
+                val target = targets.getOrNull(pressed)?.takeIf { it.bounds.contains(event.x, event.y) }
                 val moved = placement != dragStart && grip != null
                 if (moved) {
                     val current = checkNotNull(placement)
@@ -416,8 +426,10 @@ internal class KeyboardView(
                     onSettings()
                 } else if (toolPressed == PICKER_ID && picker.contains(event.x, event.y)) {
                     openInputPicker()
-                } else if (key != null && !consumedPress) {
-                    onKey(key)
+                } else if (target != null && !consumedPress) {
+                    stopInput()
+                    activate(target)
+                    return true
                 }
                 stopInput()
             }
@@ -427,6 +439,45 @@ internal class KeyboardView(
             MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
         return true
+    }
+
+    private fun activate(target: Target) {
+        if (target.key.action != KeyAction.PUNCTUATION) {
+            onKey(target.key)
+            return
+        }
+        if (!isAttachedToWindow) return
+        punctuationPopup?.dismiss()
+
+        val choices = target.key.value
+        val keyWidth = dp(48f).roundToInt().coerceAtMost((panel.width() / choices.length).coerceAtLeast(1))
+        val popupWidth = keyWidth * choices.length
+        val popupHeight = dp(48f).roundToInt()
+        val buttons = LinearLayout(context)
+        val popup = PopupWindow(buttons, popupWidth, popupHeight, false)
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.isOutsideTouchable = true
+        popup.elevation = dp(4f)
+        popup.setOnDismissListener {
+            if (punctuationPopup === popup) punctuationPopup = null
+        }
+        for (choice in choices) {
+            val button = Button(context).apply {
+                text = choice.toString()
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(0, 0, 0, 0)
+                setOnClickListener {
+                    popup.dismiss()
+                    onKey(Key(choice.toString()))
+                }
+            }
+            buttons.addView(button, LinearLayout.LayoutParams(keyWidth, popupHeight))
+        }
+        val x = (target.bounds.right.roundToInt() - popupWidth).coerceAtLeast(panel.left)
+        val y = target.bounds.top.roundToInt() - height - popupHeight
+        punctuationPopup = popup
+        popup.showAsDropDown(this, x, y, Gravity.LEFT)
     }
 
     private fun haptic() {
@@ -459,6 +510,7 @@ internal class KeyboardView(
     }
 
     fun stopInput() {
+        punctuationPopup?.dismiss()
         removeCallbacks(longPress)
         pressed = -1
         grip = null

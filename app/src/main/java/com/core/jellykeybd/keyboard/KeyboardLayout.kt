@@ -1,7 +1,13 @@
 package com.core.jellykeybd.keyboard
 
-internal enum class Board { KOREAN, ENGLISH, NUMBERS, SYMBOLS, PHONE }
-internal enum class KeyAction { TEXT, VOWEL, CONSONANT, DELETE, ENTER, LANGUAGE, NUMBER, SYMBOL, SHIFT, SPACE, PICKER }
+internal enum class Board(val symbolPages: Int = 0) {
+    KOREAN, ENGLISH, NUMBERS, SYMBOLS(3), QWERTY_SYMBOLS(2), PHONE
+}
+
+internal enum class KeyAction {
+    TEXT, VOWEL, CONSONANT, DELETE, ENTER, LANGUAGE, NUMBER, SYMBOL, SHIFT, SPACE, PICKER,
+    RETURN_TO_LETTERS, NEXT_SYMBOL_PAGE, PUNCTUATION
+}
 
 internal data class Key(
     val label: String,
@@ -17,17 +23,30 @@ internal data class KeyRow(
     val heightWeight: Float = 1f
 )
 
-internal fun keyboardRows(board: Board, shifted: Boolean, enterLabel: String): List<KeyRow> {
+internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: String): List<KeyRow> {
+    val board = mode.board
+    val symbolPage = mode.symbolPage
     val delete = Key("⌫", KeyAction.DELETE)
     val enter = Key(enterLabel, KeyAction.ENTER)
     val language = Key("한/영", KeyAction.LANGUAGE)
     val numbers = Key("123", KeyAction.NUMBER)
     val symbols = Key("!#1", KeyAction.SYMBOL)
     val space = Key("⎵", KeyAction.SPACE)
+    val apostrophe = Key("'")
+    val letters = Key(if (mode.alphabet == Board.KOREAN) "가" else "ABC", KeyAction.RETURN_TO_LETTERS)
+    val punctuation = Key(".,?!", KeyAction.PUNCTUATION)
     fun text(row: String) = row.map { Key(it.toString()) }
     fun consonants(digits: String, vararg groups: String) = groups.mapIndexed { index, group ->
         Key(group.take(2), KeyAction.CONSONANT, group, alternate = digits[index].toString())
     }
+    fun qwertyBottom(first: Key) = KeyRow(
+        listOf(
+            first.copy(weight = 1.35f), language, apostrophe.copy(alternate = ","),
+            space.copy(weight = 4.3f), Key("."), enter.copy(weight = 1.35f)
+        )
+    )
+    fun pageKey(weight: Float) =
+        Key("${symbolPage + 1}/${board.symbolPages}", KeyAction.NEXT_SYMBOL_PAGE, weight = weight)
 
     return when (board) {
         Board.KOREAN -> listOf(
@@ -38,7 +57,7 @@ internal fun keyboardRows(board: Board, shifted: Boolean, enterLabel: String): L
             KeyRow(consonants("789", "ㅂㅍㅃ", "ㅅㅎㅆ", "ㅈㅊㅉ") + Key(".,?!", KeyAction.SYMBOL)),
             KeyRow(
                 listOf(numbers.copy(weight = .5f), language.copy(weight = .5f)) +
-                    consonants("0", "ㅇㅁ") + space + Key("'")
+                    consonants("0", "ㅇㅁ") + space + apostrophe
             )
         )
         Board.ENGLISH -> listOf(
@@ -49,25 +68,50 @@ internal fun keyboardRows(board: Board, shifted: Boolean, enterLabel: String): L
                 listOf(Key("⇧", KeyAction.SHIFT, weight = 1.5f)) +
                     text(if (shifted) "ZXCVBNM" else "zxcvbnm") + delete.copy(weight = 1.5f)
             ),
+            qwertyBottom(symbols)
+        )
+        Board.NUMBERS -> listOf(
+            KeyRow(text("123") + delete),
+            KeyRow(text("456") + enter),
+            KeyRow(text("789") + punctuation.copy(label = ".,-/", value = ".,-/")),
             KeyRow(
-                listOf(
-                    symbols.copy(weight = 1.35f), language, Key("'", alternate = ","),
-                    space.copy(weight = 4.3f), Key("."), enter.copy(weight = 1.35f)
-                )
+                listOf(symbols.copy(label = "!@#", weight = .5f), letters.copy(weight = .5f)) +
+                    text("0") + space + apostrophe
             )
         )
-        Board.NUMBERS, Board.PHONE -> listOf(
+        Board.PHONE -> listOf(
             KeyRow(text("123") + delete.copy(weight = 1.18f)),
-            KeyRow(text("456") + Key(if (board == Board.PHONE) "+" else "-")),
-            KeyRow(text("789") + Key(if (board == Board.PHONE) "#" else ".")),
-            KeyRow(listOf(symbols) + text(if (board == Board.PHONE) "*0" else ",0") + enter.copy(weight = 1.35f)),
-            KeyRow(listOf(language.copy(weight = 1.15f), space.copy(weight = 3f)))
+            KeyRow(text("456") + Key("+")),
+            KeyRow(text("789") + Key("#")),
+            KeyRow(listOf(symbols) + text("*0") + enter.copy(weight = 1.35f)),
+            KeyRow(listOf(letters.copy(weight = 1.15f), space.copy(weight = 3f)))
         )
-        Board.SYMBOLS -> listOf(
-            KeyRow(text(".,?!@#$%&*") + delete.copy(weight = 1.18f)),
-            KeyRow(text("+-=()[]/")),
-            KeyRow(text(":;\"'_~") + enter.copy(weight = 1.35f)),
-            KeyRow(listOf(numbers, language.copy(weight = 1.15f), space.copy(weight = 3f)))
-        )
+        Board.SYMBOLS -> {
+            val (first, second, third) = when (symbolPage) {
+                0 -> Triple("!?.,()", "@:;/-♡", "*_%~^#")
+                1 -> Triple("+×÷=\"'", "&♤☆♧\\₩", "<>{}[]")
+                else -> Triple("`|$€£¥", "°○●□■◇", "※《》¤¡¿")
+            }
+            listOf(
+                KeyRow(text(first) + delete),
+                KeyRow(text(second) + enter),
+                KeyRow(text(third) + punctuation),
+                KeyRow(listOf(numbers, letters, pageKey(2f), space.copy(weight = 2f), apostrophe))
+            )
+        }
+        Board.QWERTY_SYMBOLS -> {
+            val (first, second, third) = if (symbolPage == 0) {
+                Triple("+×÷=/_<>[]", "!@#$%^&*()", "-'\":;,?")
+            } else {
+                Triple("`~\\|{}€£¥₩", "°•○●□■♤♡◇♧", "☆▪¤《》¡¿")
+            }
+            listOf(
+                KeyRow(text("1234567890"), heightWeight = .8f),
+                KeyRow(text(first)),
+                KeyRow(text(second)),
+                KeyRow(listOf(pageKey(1.5f)) + text(third) + delete.copy(weight = 1.5f)),
+                qwertyBottom(Key("ABC", KeyAction.RETURN_TO_LETTERS))
+            )
+        }
     }
 }

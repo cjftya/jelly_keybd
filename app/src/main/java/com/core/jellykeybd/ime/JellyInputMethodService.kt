@@ -15,6 +15,7 @@ import com.core.jellykeybd.data.PreferencesRepository
 import com.core.jellykeybd.keyboard.Board
 import com.core.jellykeybd.keyboard.Key
 import com.core.jellykeybd.keyboard.KeyAction
+import com.core.jellykeybd.keyboard.KeyboardMode
 import com.core.jellykeybd.keyboard.KeyboardView
 import com.core.jellykeybd.settings.SettingsActivity
 import java.io.IOException
@@ -31,7 +32,7 @@ class JellyInputMethodService : InputMethodService() {
     private val session = InputSession()
     private var keyboard: KeyboardView? = null
     private var preferredLanguage = Board.KOREAN
-    private var board = Board.KOREAN
+    private val mode = KeyboardMode()
     private var shifted = false
     private var info: EditorInfo? = null
     private val touchBounds = Rect()
@@ -77,7 +78,7 @@ class JellyInputMethodService : InputMethodService() {
         session.start(attribute)
         info = attribute
         if (!restarting) {
-            board = boardFor(attribute)
+            mode.reset(boardFor(attribute), preferredLanguage)
             shifted = false
         }
         updateKeyboard()
@@ -147,21 +148,15 @@ class JellyInputMethodService : InputMethodService() {
                 shifted = !shifted
                 updateKeyboard()
             }
-            KeyAction.LANGUAGE, KeyAction.NUMBER, KeyAction.SYMBOL -> {
+            KeyAction.LANGUAGE, KeyAction.NUMBER, KeyAction.SYMBOL, KeyAction.RETURN_TO_LETTERS,
+            KeyAction.NEXT_SYMBOL_PAGE -> {
                 session.finish(connection)
-                board = when (key.action) {
-                    KeyAction.LANGUAGE -> when (board) {
-                        Board.KOREAN -> Board.ENGLISH
-                        Board.ENGLISH -> Board.KOREAN
-                        else -> preferredLanguage
-                    }.also { preferredLanguage = it }
-                    KeyAction.NUMBER -> Board.NUMBERS
-                    else -> Board.SYMBOLS
-                }
+                mode.select(key.action)
+                if (key.action == KeyAction.LANGUAGE) preferredLanguage = mode.alphabet
                 shifted = false
                 updateKeyboard()
             }
-            KeyAction.PICKER -> Unit
+            KeyAction.PICKER, KeyAction.PUNCTUATION -> Unit
         }
     }
 
@@ -180,7 +175,7 @@ class JellyInputMethodService : InputMethodService() {
                 else -> "↵"
             }
         }
-        keyboard?.setBoard(board, shifted, label)
+        keyboard?.setBoard(mode, shifted, label)
     }
 
     private fun boardFor(editor: EditorInfo?): Board {
