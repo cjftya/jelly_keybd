@@ -50,6 +50,7 @@ internal class KeyboardView(
     private val toolbar = RectF()
     private val reset = RectF()
     private val settings = RectF()
+    private val picker = RectF()
     private val move = RectF()
     private val scratch = RectF()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -62,15 +63,20 @@ internal class KeyboardView(
     private var downX = 0f
     private var downY = 0f
     private var pointer = MotionEvent.INVALID_POINTER_ID
-    private var didRepeat = false
+    private var consumedPress = false
 
-    private val repeat = object : Runnable {
+    private val longPress = object : Runnable {
         override fun run() {
             val key = targets.getOrNull(pressed)?.key ?: return
-            if (key.action != KeyAction.DELETE) return
-            didRepeat = true
-            onKey(key)
-            postDelayed(this, 65)
+            val alternate = key.alternate
+            if (alternate != null) {
+                consumedPress = true
+                onKey(Key(alternate))
+            } else if (key.action == KeyAction.DELETE) {
+                consumedPress = true
+                onKey(key)
+                postDelayed(this, 65)
+            }
         }
     }
 
@@ -78,6 +84,7 @@ internal class KeyboardView(
         override fun getVirtualViewAt(x: Float, y: Float): Int = when {
             reset.contains(x, y) -> RESET_ID
             settings.contains(x, y) -> SETTINGS_ID
+            picker.contains(x, y) -> PICKER_ID
             else -> targets.indexOfFirst { it.bounds.contains(x, y) }.takeIf { it >= 0 } ?: INVALID_ID
         }
 
@@ -86,6 +93,7 @@ internal class KeyboardView(
             if (!panel.isEmpty) {
                 ids.add(RESET_ID)
                 ids.add(SETTINGS_ID)
+                ids.add(PICKER_ID)
             }
         }
 
@@ -95,6 +103,7 @@ internal class KeyboardView(
             val bounds = when (id) {
                 RESET_ID -> reset
                 SETTINGS_ID -> settings
+                PICKER_ID -> picker
                 else -> target?.bounds ?: RectF()
             }
             val rectangle = Rect()
@@ -103,24 +112,37 @@ internal class KeyboardView(
             node.contentDescription = when (id) {
                 RESET_ID -> "키보드 크기와 위치 초기화"
                 SETTINGS_ID -> "키보드 설정"
+                PICKER_ID -> "입력기 선택"
                 else -> when (target?.key?.action) {
                     KeyAction.DELETE -> "삭제"
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
                     KeyAction.SHIFT -> "대문자 전환"
-                    KeyAction.PICKER -> "입력기 선택"
+                    KeyAction.SPACE -> "공백"
                     else -> target?.key?.label ?: ""
                 }
             }
             node.className = "android.widget.Button"
             node.isClickable = true
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            target?.key?.alternate?.let { alternate ->
+                node.isLongClickable = true
+                node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                    AccessibilityNodeInfoCompat.ACTION_LONG_CLICK, "$alternate 입력"
+                ))
+            }
         }
 
         override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: android.os.Bundle?): Boolean {
+            if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK) {
+                val alternate = targets.getOrNull(id)?.key?.alternate ?: return false
+                onKey(Key(alternate))
+                return true
+            }
             if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
             when (id) {
                 RESET_ID -> resetPlacement()
                 SETTINGS_ID -> onSettings()
+                PICKER_ID -> openInputPicker()
                 else -> onKey(targets.getOrNull(id)?.key ?: return false)
             }
             return true
@@ -233,19 +255,24 @@ internal class KeyboardView(
         toolbar.set(panel.left + edge, panel.top.toFloat(), panel.right - edge, panel.top + toolHeight)
         val actionWidth = dp(42f)
         reset.set(toolbar.left, toolbar.top, toolbar.left + actionWidth, toolbar.bottom)
+        picker.set(reset.right, toolbar.top, reset.right + actionWidth, toolbar.bottom)
         settings.set(toolbar.right - actionWidth, toolbar.top, toolbar.right, toolbar.bottom)
         move.set(toolbar.centerX() - dp(34f), toolbar.top, toolbar.centerX() + dp(34f), toolbar.bottom)
-        val rowHeight = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / rows.size
+        val heightWeight = rows.sumOf { it.heightWeight.toDouble() }.toFloat()
+        val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
         targets.clear()
-        rows.forEachIndexed { index, row ->
-            val unitWidth = toolbar.width() / row.sumOf { it.weight.toDouble() }.toFloat()
-            var x = toolbar.left
-            val y = toolbar.bottom + rowHeight * index
-            for (key in row) {
+        var y = toolbar.bottom
+        for (row in rows) {
+            val widthWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat() + 2 * row.sideInset
+            val unitWidth = toolbar.width() / widthWeight
+            val rowHeight = heightUnit * row.heightWeight
+            var x = toolbar.left + unitWidth * row.sideInset
+            for (key in row.keys) {
                 val next = x + unitWidth * key.weight
                 targets.add(Target(RectF(x, y, next, y + rowHeight), key))
                 x = next
             }
+            y += rowHeight
         }
         accessibility.invalidateRoot()
     }
@@ -272,6 +299,7 @@ internal class KeyboardView(
         drawEdgeGrip(canvas, panel.right - dp(6f))
         label(canvas, "↺", reset, accent, dp(20f))
         label(canvas, "⚙", settings, accent, dp(19f))
+        label(canvas, "◎", picker, accent, dp(19f))
         targets.forEachIndexed { index, target ->
             val action = target.key.action
             val primary = action == KeyAction.TEXT || action == KeyAction.CONSONANT ||
@@ -287,6 +315,12 @@ internal class KeyboardView(
             val size = if (primary) dp(20f) else dp(15f)
             label(canvas, target.key.label, target.bounds, text,
                 minOf(size * preferences.fontScale, target.bounds.height() * .6f))
+            target.key.alternate?.let { alternate ->
+                paint.color = if (dark) 0xffb8adc8.toInt() else 0xff645d70.toInt()
+                paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)
+                paint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(alternate, scratch.right - dp(5f), scratch.top + dp(3f) - paint.ascent(), paint)
+            }
         }
     }
 
@@ -324,7 +358,8 @@ internal class KeyboardView(
                     event.x > panel.right - edge -> if (top) Grip.TOP_RIGHT else Grip.RIGHT
                     move.contains(event.x, event.y) -> Grip.MOVE
                     event.y < panel.top + dp(8f) -> Grip.TOP
-                    reset.contains(event.x, event.y) || settings.contains(event.x, event.y) -> null
+                    reset.contains(event.x, event.y) || settings.contains(event.x, event.y) ||
+                        picker.contains(event.x, event.y) -> null
                     top -> Grip.TOP
                     else -> null
                 }
@@ -333,14 +368,18 @@ internal class KeyboardView(
                     grip != null -> 0
                     reset.contains(event.x, event.y) -> RESET_ID
                     settings.contains(event.x, event.y) -> SETTINGS_ID
+                    picker.contains(event.x, event.y) -> PICKER_ID
                     else -> 0
                 }
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
-                didRepeat = false
+                consumedPress = false
                 if (pressed >= 0) {
                     haptic()
-                    if (preferences.repeatDelete && targets[pressed].key.action == KeyAction.DELETE) {
-                        postDelayed(repeat, 380)
+                    val key = targets[pressed].key
+                    if (preferences.repeatDelete && key.action == KeyAction.DELETE) {
+                        postDelayed(longPress, 380)
+                    } else if (key.alternate != null) {
+                        postDelayed(longPress, 450)
                     }
                 }
                 invalidate()
@@ -360,7 +399,7 @@ internal class KeyboardView(
                     }
                 } else if (targets.getOrNull(pressed)?.bounds?.contains(event.x, event.y) == false) {
                     pressed = -1
-                    removeCallbacks(repeat)
+                    removeCallbacks(longPress)
                     invalidate()
                 }
             }
@@ -375,7 +414,9 @@ internal class KeyboardView(
                     resetPlacement()
                 } else if (toolPressed == SETTINGS_ID && settings.contains(event.x, event.y)) {
                     onSettings()
-                } else if (key != null && !didRepeat) {
+                } else if (toolPressed == PICKER_ID && picker.contains(event.x, event.y)) {
+                    openInputPicker()
+                } else if (key != null && !consumedPress) {
                     onKey(key)
                 }
                 stopInput()
@@ -405,6 +446,10 @@ internal class KeyboardView(
         invalidate()
     }
 
+    private fun openInputPicker() {
+        onKey(Key("◎", KeyAction.PICKER))
+    }
+
     private fun cancelGesture() {
         if (grip != null) {
             placement = dragStart
@@ -414,7 +459,7 @@ internal class KeyboardView(
     }
 
     fun stopInput() {
-        removeCallbacks(repeat)
+        removeCallbacks(longPress)
         pressed = -1
         grip = null
         dragStart = null
@@ -433,5 +478,6 @@ internal class KeyboardView(
     private companion object {
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
+        const val PICKER_ID = 1002
     }
 }
