@@ -1,0 +1,82 @@
+package com.core.jellykeybd.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.core.jellykeybd.geometry.SavedPlacement
+import java.io.IOException
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+
+private val Context.keyboardDataStore by preferencesDataStore("keyboard_settings")
+
+enum class KeyboardTheme(val label: String) { SYSTEM("시스템"), LIGHT("라이트"), DARK("다크") }
+
+data class KeyboardPreferences(
+    val theme: KeyboardTheme = KeyboardTheme.SYSTEM,
+    val fontScale: Float = 1f,
+    val haptics: Int = 1,
+    val repeatDelete: Boolean = true,
+    val tapInterval: Int = 650,
+    val placements: Map<String, SavedPlacement> = emptyMap(),
+    val resetGeneration: Int = 0
+)
+
+class PreferencesRepository(context: Context) {
+    private val store = context.applicationContext.keyboardDataStore
+    private val theme = stringPreferencesKey("theme")
+    private val font = floatPreferencesKey("font")
+    private val haptics = intPreferencesKey("haptics")
+    private val repeat = intPreferencesKey("repeat")
+    private val interval = intPreferencesKey("interval")
+    private val generation = intPreferencesKey("reset_generation")
+    private val placementPrefix = "placement_"
+
+    val values = store.data.catch {
+        if (it is IOException) emit(emptyPreferences()) else throw it
+    }.map { preferences ->
+        val placements = preferences.asMap().mapNotNull { (key, value) ->
+            if (!key.name.startsWith(placementPrefix)) return@mapNotNull null
+            val parts = (value as? String)?.split(',')?.mapNotNull(String::toFloatOrNull)
+            if (parts?.size != 4 || parts.any { !it.isFinite() }) return@mapNotNull null
+            key.name.removePrefix(placementPrefix) to SavedPlacement(parts[0], parts[1], parts[2], parts[3])
+        }.toMap()
+        KeyboardPreferences(
+            KeyboardTheme.entries.firstOrNull { it.name == preferences[theme] } ?: KeyboardTheme.SYSTEM,
+            (preferences[font] ?: 1f).coerceIn(.8f, 1.3f),
+            (preferences[haptics] ?: 1).coerceIn(0, 2),
+            preferences[repeat] != 0,
+            (preferences[interval] ?: 650).coerceIn(300, 1200),
+            placements,
+            preferences[generation] ?: 0
+        )
+    }
+
+    suspend fun theme(value: KeyboardTheme) { store.edit { it[theme] = value.name } }
+    suspend fun font(value: Float) { store.edit { it[font] = value } }
+    suspend fun haptics(value: Int) { store.edit { it[haptics] = value } }
+    suspend fun repeat(value: Boolean) { store.edit { it[repeat] = if (value) 1 else 0 } }
+    suspend fun interval(value: Int) { store.edit { it[interval] = value } }
+
+    suspend fun savePlacement(profile: String, value: SavedPlacement?, expectedGeneration: Int) {
+        store.edit {
+            if ((it[generation] ?: 0) == expectedGeneration) {
+                val key = stringPreferencesKey(placementPrefix + profile)
+                if (value == null) it.remove(key)
+                else it[key] = listOf(value.left, value.width, value.height, value.bottom).joinToString(",")
+            }
+        }
+    }
+
+    suspend fun resetPlacements() {
+        store.edit { preferences ->
+            preferences.asMap().keys.filter { it.name.startsWith(placementPrefix) }
+                .forEach { preferences.remove(it) }
+            preferences[generation] = (preferences[generation] ?: 0) + 1
+        }
+    }
+}

@@ -1,0 +1,139 @@
+package com.core.jellykeybd.settings
+
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.core.jellykeybd.BuildConfig
+import com.core.jellykeybd.data.KeyboardPreferences
+import com.core.jellykeybd.data.KeyboardTheme
+import com.core.jellykeybd.data.PreferencesRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+class SettingsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val repository = PreferencesRepository(this)
+        setContent {
+            val preferences by repository.values.collectAsState(KeyboardPreferences())
+            val scope = rememberCoroutineScope()
+            var sample by remember { mutableStateOf("") }
+            var license by remember { mutableStateOf<String?>(null) }
+            var fontScale by remember(preferences.fontScale) { mutableFloatStateOf(preferences.fontScale) }
+            var interval by remember(preferences.tapInterval) { mutableFloatStateOf(preferences.tapInterval.toFloat()) }
+            val dark = preferences.theme == KeyboardTheme.DARK ||
+                (preferences.theme == KeyboardTheme.SYSTEM && isSystemInDarkTheme())
+            val colors = if (dark) darkColorScheme(primary = Color(0xffdac8ff))
+            else lightColorScheme(primary = Color(0xff51378b))
+            MaterialTheme(colorScheme = colors) {
+                Surface {
+                    Column(
+                        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing)
+                            .verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("Jelly Keyboard", style = MaterialTheme.typography.headlineMedium)
+                        Button(onClick = { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }) {
+                            Text("시스템에서 키보드 활성화")
+                        }
+                        OutlinedButton(onClick = { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }) {
+                            Text("사용할 키보드 선택")
+                        }
+                        OutlinedTextField(sample, { sample = it }, Modifier.fillMaxWidth(), label = { Text("입력 테스트") })
+                        Text("테마", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KeyboardTheme.entries.forEach { theme ->
+                                FilterChip(preferences.theme == theme, { scope.launch { repository.theme(theme) } },
+                                    label = { Text(theme.label) })
+                            }
+                        }
+                        Text("키 글자 크기 ${(fontScale * 100).roundToInt()}%")
+                        Slider(fontScale, { fontScale = it }, valueRange = .8f..1.3f, steps = 4,
+                            onValueChangeFinished = { scope.launch { repository.font(fontScale) } })
+                        Text("키 입력 햅틱")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("끄기", "기본", "강하게").forEachIndexed { index, label ->
+                                FilterChip(preferences.haptics == index, { scope.launch { repository.haptics(index) } },
+                                    label = { Text(label) })
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("삭제 키를 길게 눌러 연속 삭제")
+                            Switch(preferences.repeatDelete, { scope.launch { repository.repeat(it) } })
+                        }
+                        Text("천지인 연속 입력 간격 ${interval.roundToInt()}ms")
+                        Slider(interval, { interval = it }, valueRange = 300f..1200f, steps = 17,
+                            onValueChangeFinished = { scope.launch { repository.interval(interval.roundToInt()) } })
+                        OutlinedButton(onClick = { scope.launch { repository.resetPlacements() } }) {
+                            Text("모든 화면의 키보드 크기 및 위치 초기화")
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                license = withContext(Dispatchers.IO) {
+                                    assets.open("apache-2.0.txt").bufferedReader().use { it.readText() }
+                                }
+                            }
+                        }) { Text("오픈소스 라이선스") }
+                        Text("버전 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                license?.let { text ->
+                    AlertDialog(
+                        onDismissRequest = { license = null },
+                        title = { Text("오픈소스 라이선스") },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                Text("AndroidX (Compose, DataStore, Activity, Core, CustomView)\nKotlin 및 kotlinx.coroutines\n\n$text")
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { license = null }) { Text("닫기") } }
+                    )
+                }
+            }
+        }
+    }
+}

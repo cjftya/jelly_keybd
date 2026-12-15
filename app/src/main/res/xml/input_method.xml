@@ -1,0 +1,6 @@
+<input-method xmlns:android="http://schemas.android.com/apk/res/android"
+    android:settingsActivity="com.core.jellykeybd.settings.SettingsActivity">
+    <subtype android:label="@string/app_name" android:imeSubtypeLocale="ko_KR"
+        android:languageTag="ko-KR" android:imeSubtypeMode="keyboard"
+        android:imeSubtypeExtraValue="AsciiCapable" android:isAsciiCapable="true" />
+</input-method>

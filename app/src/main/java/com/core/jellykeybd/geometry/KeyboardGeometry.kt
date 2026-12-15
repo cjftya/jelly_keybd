@@ -1,0 +1,78 @@
+package com.core.jellykeybd.geometry
+
+import android.content.res.Configuration
+import kotlin.math.roundToInt
+
+data class SavedPlacement(val left: Float, val width: Float, val height: Float, val bottom: Float)
+
+internal data class Placement(val left: Int, val width: Int, val height: Int, val bottom: Int)
+
+internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE }
+
+internal class KeyboardGeometry(
+    private val viewportWidth: Int,
+    private val viewportHeight: Int,
+    private val density: Float,
+    private val navigationBottom: Int
+) {
+    private val maxExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
+    private val minHeight = dp(180).coerceAtMost(maxExtent)
+    private val minWidth = dp(260).coerceAtMost(viewportWidth)
+    private val maxOffset = dp(112).coerceAtMost((maxExtent - minHeight).coerceAtLeast(0))
+
+    fun restore(saved: SavedPlacement?): Placement {
+        if (saved == null) {
+            val width = dp(620).coerceAtMost(viewportWidth)
+            val height = (.35f * viewportHeight).roundToInt().coerceIn(minHeight, dp(288).coerceAtMost(maxExtent))
+            return Placement((viewportWidth - width) / 2, width, height, 0)
+        }
+        val width = (saved.width * viewportWidth).roundToInt().coerceIn(minWidth, viewportWidth)
+        val height = (saved.height * viewportHeight).roundToInt().coerceIn(minHeight, maxExtent)
+        val left = (saved.left * viewportWidth).roundToInt().coerceIn(0, viewportWidth - width)
+        val bottom = (saved.bottom * viewportHeight).roundToInt().coerceIn(0, maxOffset.coerceAtMost(maxExtent - height))
+        return Placement(left, width, height, bottom)
+    }
+
+    fun save(value: Placement) = SavedPlacement(
+        value.left.toFloat() / viewportWidth, value.width.toFloat() / viewportWidth,
+        value.height.toFloat() / viewportHeight, value.bottom.toFloat() / viewportHeight
+    )
+
+    fun drag(start: Placement, grip: Grip, dx: Int, dy: Int): Placement {
+        if (grip == Grip.MOVE) {
+            return start.copy(
+                left = (start.left + dx).coerceIn(0, viewportWidth - start.width),
+                bottom = (start.bottom - dy).coerceIn(0, maxOffset.coerceAtMost(maxExtent - start.height))
+            )
+        }
+        val right = start.left + start.width
+        val left = when (grip) {
+            Grip.LEFT, Grip.TOP_LEFT -> (start.left + dx).coerceIn(0, right - minWidth)
+            else -> start.left
+        }
+        val newRight = when (grip) {
+            Grip.RIGHT, Grip.TOP_RIGHT -> (right + dx).coerceIn(left + minWidth, viewportWidth)
+            else -> right
+        }
+        val height = when (grip) {
+            Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT ->
+                (start.height - dy).coerceIn(minHeight, maxExtent - start.bottom)
+            else -> start.height
+        }
+        return start.copy(left = left, width = newRight - left, height = height)
+    }
+
+    private fun dp(value: Int) = (value * density).roundToInt()
+}
+
+internal fun displayProfile(configuration: Configuration, widthDp: Int): String {
+    val orientation = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) "landscape" else "portrait"
+    // Width buckets also serve as a fallback for foldables that expose no posture to the IME.
+    val form = when {
+        configuration.smallestScreenWidthDp >= 720 -> "tablet"
+        widthDp >= 600 && configuration.smallestScreenWidthDp >= 500 -> "expanded"
+        widthDp < 380 -> "compact"
+        else -> "standard"
+    }
+    return "${form}_$orientation"
+}
