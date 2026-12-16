@@ -5,11 +5,14 @@ import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.Gravity
@@ -30,16 +33,26 @@ import com.core.jellykeybd.geometry.KeyboardGeometry
 import com.core.jellykeybd.geometry.Placement
 import com.core.jellykeybd.geometry.SavedPlacement
 import com.core.jellykeybd.geometry.displayProfile
+import com.core.jellykeybd.ime.ClipboardContent
 import kotlin.math.roundToInt
 
 internal class KeyboardView(
     context: Context,
     private val onKey: (Key) -> Unit,
-    private val clipboardItems: () -> List<String>,
+    private val clipboardItems: () -> List<ClipboardContent>,
+    private val onPasteClip: (ClipboardContent) -> Unit,
+    private val isPinned: (ClipboardContent) -> Boolean,
+    private val onPinClip: (ClipboardContent) -> Unit,
+    private val onDeleteClip: (ClipboardContent) -> Unit,
     private val onSettings: () -> Unit,
     private val onPlacement: (String, SavedPlacement?, Int) -> Unit
 ) : View(context) {
-    private data class Target(val bounds: RectF, val key: Key)
+    private data class Target(
+        val bounds: RectF,
+        val key: Key,
+        val clip: ClipboardContent? = null,
+        val preview: StaticLayout? = null
+    )
 
     private var preferences = KeyboardPreferences()
     private var geometry: KeyboardGeometry? = null
@@ -64,13 +77,17 @@ internal class KeyboardView(
     private val move = RectF()
     private val scratch = RectF()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val imageMask = Path()
+    private val imageSource = Rect()
     private val targets = mutableListOf<Target>()
     private var rows = keyboardRows(KeyboardMode(), false, "↵")
     private var activePanel: KeyboardPanel? = null
     private var panelPage = 0
-    private var clips = emptyList<String>()
+    private var clips = emptyList<ClipboardContent>()
+    private var clipboardPageSize = 6
     private var clipboardAvailable = false
-    private var punctuationPopup: PopupWindow? = null
+    private var keyPopup: PopupWindow? = null
     private var pressed = -1
     private var toolPressed = 0
     private var grip: Grip? = null
@@ -82,9 +99,13 @@ internal class KeyboardView(
 
     private val longPress = object : Runnable {
         override fun run() {
-            val key = targets.getOrNull(pressed)?.key ?: return
+            val target = targets.getOrNull(pressed) ?: return
+            val key = target.key
             val alternate = key.alternate
-            if (alternate != null) {
+            if (target.clip != null) {
+                consumedPress = true
+                haptic()
+            } else if (alternate != null) {
                 consumedPress = true
                 onKey(Key(alternate))
             } else if (key.action == KeyAction.DELETE) {
@@ -137,6 +158,7 @@ internal class KeyboardView(
                 EMOJI_ID -> "이모지 목록"
                 CLIPBOARD_ID -> "클립보드 목록"
                 else -> when (target?.key?.action) {
+                    KeyAction.PASTE_CLIP -> target.key.label + if (target.clip?.let(isPinned) == true) ", 고정됨" else ""
                     KeyAction.DELETE -> "삭제"
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
                     KeyAction.SHIFT -> "대문자 전환"
@@ -158,6 +180,12 @@ internal class KeyboardView(
             node.isSelected = (id == EMOJI_ID && activePanel == KeyboardPanel.EMOJI) ||
                 (id == CLIPBOARD_ID && activePanel == KeyboardPanel.CLIPBOARD)
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            if (target?.clip != null) {
+                node.isLongClickable = true
+                node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                    AccessibilityNodeInfoCompat.ACTION_LONG_CLICK, "클립보드 항목 관리"
+                ))
+            }
             target?.key?.alternate?.let { alternate ->
                 node.isLongClickable = true
                 node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
@@ -168,8 +196,13 @@ internal class KeyboardView(
 
         override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: android.os.Bundle?): Boolean {
             if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK) {
-                val alternate = targets.getOrNull(id)?.key?.alternate ?: return false
-                onKey(Key(alternate))
+                val target = targets.getOrNull(id) ?: return false
+                if (target.clip != null) {
+                    showClipActions(target)
+                } else {
+                    val alternate = target.key.alternate ?: return false
+                    onKey(Key(alternate))
+                }
                 return true
             }
             if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
@@ -192,7 +225,7 @@ internal class KeyboardView(
     fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String, canUseClipboard: Boolean) {
         clipboardAvailable = canUseClipboard
         if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
-        punctuationPopup?.dismiss()
+        keyPopup?.dismiss()
         rows = keyboardRows(mode, shifted, enterLabel)
         buildTargets()
         invalidate()
@@ -208,12 +241,15 @@ internal class KeyboardView(
         buildTargets()
     }
 
-    fun updateClipboard(items: List<String>) {
-        if (activePanel != KeyboardPanel.CLIPBOARD || clips == items) return
-        clips = items
-        panelPage = panelPage.coerceAtMost(panelPageCount(KeyboardPanel.CLIPBOARD, clips.size) - 1)
-        stopInput()
-        buildTargets()
+    fun updateClipboard(items: List<ClipboardContent>) {
+        if (activePanel != KeyboardPanel.CLIPBOARD) return
+        if (clips != items) {
+            clips = items
+            stopInput()
+            buildTargets()
+        }
+        accessibility.invalidateRoot()
+        invalidate()
     }
 
     private fun togglePanel(panel: KeyboardPanel) {
@@ -236,7 +272,9 @@ internal class KeyboardView(
             stopInput()
             localPlacement = saved
         }
+        val fontChanged = preferences.fontScale != value.fontScale
         preferences = value
+        if (fontChanged && activePanel == KeyboardPanel.CLIPBOARD) buildTargets()
         if (changed && grip == null) {
             localPlacement = saved
             placement = geometry?.restore(saved)
@@ -328,15 +366,25 @@ internal class KeyboardView(
         emoji.set(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom)
         clipboard.set(emoji.right, buttonTop, emoji.right + actionWidth, toolbar.bottom)
         settings.set(toolbar.right - actionWidth, buttonTop, toolbar.right, toolbar.bottom)
+        val clipboardOpen = activePanel == KeyboardPanel.CLIPBOARD
         picker.set(settings.left - actionWidth, buttonTop, settings.left, toolbar.bottom)
         reset.set(picker.left - actionWidth, buttonTop, picker.left, toolbar.bottom)
         // The move handle takes the remaining space between the two groups of buttons.
         move.set(clipboard.right, buttonTop, reset.left, toolbar.bottom)
-        val visibleRows = activePanel?.let { panelRows(it, panelPage, clips) } ?: rows
-        val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
-        val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
         targets.clear()
-        var y = toolbar.bottom
+        if (clipboardOpen) {
+            buildClipboardTargets()
+        } else {
+            val visibleRows = if (activePanel == KeyboardPanel.EMOJI) emojiRows(panelPage) else rows
+            val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
+            val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
+            addRows(visibleRows, toolbar.bottom, heightUnit)
+        }
+        accessibility.invalidateRoot()
+    }
+
+    private fun addRows(visibleRows: List<KeyRow>, top: Float, heightUnit: Float) {
+        var y = top
         for (row in visibleRows) {
             val widthWeight = row.keys.sumOf { it.weight.toDouble() }.toFloat() + 2 * row.sideInset
             val unitWidth = toolbar.width() / widthWeight
@@ -349,7 +397,56 @@ internal class KeyboardView(
             }
             y += rowHeight
         }
-        accessibility.invalidateRoot()
+    }
+
+    private fun buildClipboardTargets() {
+        val top = toolbar.bottom
+        val bottom = panel.bottom - dp(4f)
+        if (clips.isEmpty()) {
+            panelPage = 0
+            targets.add(Target(RectF(toolbar.left, top, toolbar.right, bottom),
+                Key("복사한 항목이 없어요", KeyAction.PANEL_STATUS)))
+            return
+        }
+
+        val navigationHeight = minOf(dp(32f), (bottom - top) / 4f)
+        val side = minOf(toolbar.width() / 3f, (bottom - top - navigationHeight) / 2f, dp(128f))
+        if (side <= 0f) return
+        val columns = (toolbar.width() / side + .001f).toInt().coerceIn(3, 5)
+        clipboardPageSize = columns * 2
+        val pages = clipboardPageCount(clips.size, clipboardPageSize)
+        panelPage = panelPage.coerceIn(0, pages - 1)
+        val left = toolbar.centerX() - columns * side / 2f
+
+        clips.drop(panelPage * clipboardPageSize).take(clipboardPageSize).forEachIndexed { index, item ->
+            val x = left + (index % columns) * side
+            val y = top + (index / columns) * side
+            val bounds = RectF(x, y, x + side, y + side)
+            val description = when (item) {
+                is ClipboardContent.Text -> item.value.trimStart().take(320).ifBlank { "텍스트" }
+                is ClipboardContent.Image -> "복사한 이미지"
+            }
+            val preview = if (item is ClipboardContent.Text) {
+                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = minOf(dp(14f) * preferences.fontScale, side / 4f)
+                }
+                val padding = minOf(dp(10f), side / 6f)
+                val lineHeight = textPaint.fontSpacing.coerceAtLeast(1f)
+                val maxLines = ((side - 2 * padding) / lineHeight).toInt().coerceAtLeast(1)
+                StaticLayout.Builder.obtain(description, 0, description.length, textPaint,
+                    (side - 2 * padding).toInt().coerceAtLeast(1))
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setIncludePad(false)
+                    .setMaxLines(maxLines)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .build()
+            } else null
+            targets.add(Target(bounds, Key(description, KeyAction.PASTE_CLIP), item, preview))
+        }
+        if (pages > 1) {
+            addRows(listOf(KeyRow(panelNavigation(panelPage, pages), sideInset = 1f)),
+                bottom - navigationHeight, navigationHeight)
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -392,19 +489,8 @@ internal class KeyboardView(
             if (action != KeyAction.PANEL_STATUS) canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
             val size = if (primary) dp(20f) else dp(15f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
-            if (action == KeyAction.PASTE_CLIP) {
-                paint.color = text
-                paint.typeface = Typeface.DEFAULT
-                paint.textSize = textSize
-                paint.textAlign = Paint.Align.LEFT
-                val inset = dp(12f)
-                val preview = TextUtils.ellipsize(target.key.label, paint,
-                    (target.bounds.width() - 2 * inset).coerceAtLeast(1f), TextUtils.TruncateAt.END)
-                canvas.drawText(preview, 0, preview.length, target.bounds.left + inset,
-                    target.bounds.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
-            } else {
-                label(canvas, target.key.label, target.bounds, text, textSize)
-            }
+            if (target.clip != null) drawClip(canvas, target, text, accent)
+            else label(canvas, target.key.label, target.bounds, text, textSize)
             target.key.alternate?.let { alternate ->
                 paint.color = if (dark) 0xffb8adc8.toInt() else 0xff645d70.toInt()
                 paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)
@@ -412,6 +498,39 @@ internal class KeyboardView(
                 canvas.drawText(alternate, scratch.right - dp(5f), scratch.top + dp(3f) - paint.ascent(), paint)
             }
         }
+    }
+
+    private fun drawClip(canvas: Canvas, target: Target, text: Int, accent: Int) {
+        val item = target.clip ?: return
+        val save = canvas.save()
+        imageMask.reset()
+        imageMask.addRoundRect(scratch, dp(8f), dp(8f), Path.Direction.CW)
+        canvas.clipPath(imageMask)
+        when (item) {
+            is ClipboardContent.Text -> {
+                val padding = minOf(dp(10f), target.bounds.width() / 6f)
+                val translated = canvas.save()
+                canvas.translate(target.bounds.left + padding, target.bounds.top + padding)
+                target.preview?.let {
+                    it.paint.color = text
+                    it.draw(canvas)
+                }
+                canvas.restoreToCount(translated)
+            }
+            is ClipboardContent.Image -> {
+                val bitmap = item.thumbnail
+                val side = minOf(bitmap.width, bitmap.height)
+                val x = (bitmap.width - side) / 2
+                val y = (bitmap.height - side) / 2
+                imageSource.set(x, y, x + side, y + side)
+                canvas.drawBitmap(bitmap, imageSource, scratch, imagePaint)
+            }
+        }
+        if (isPinned(item)) {
+            paint.color = accent
+            canvas.drawCircle(scratch.right - dp(6f), scratch.top + dp(6f), dp(2.5f), paint)
+        }
+        canvas.restoreToCount(save)
     }
 
     private fun drawPanelButton(canvas: Canvas, bounds: RectF, menu: KeyboardPanel, accent: Int, utility: Int) {
@@ -483,7 +602,7 @@ internal class KeyboardView(
                     val key = targets[pressed].key
                     if (preferences.repeatDelete && key.action == KeyAction.DELETE) {
                         postDelayed(longPress, 380)
-                    } else if (key.alternate != null) {
+                    } else if (key.alternate != null || targets[pressed].clip != null) {
                         postDelayed(longPress, 450)
                     }
                 }
@@ -524,9 +643,11 @@ internal class KeyboardView(
                         EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
                         CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
                     }
-                } else if (target != null && !consumedPress) {
+                } else if (target != null) {
+                    val wasLongPress = consumedPress
                     stopInput()
-                    activate(target)
+                    if (wasLongPress && target.clip != null) showClipActions(target)
+                    else if (!wasLongPress) activate(target)
                     return true
                 }
                 stopInput()
@@ -551,13 +672,21 @@ internal class KeyboardView(
     private fun activate(target: Target) {
         when (target.key.action) {
             KeyAction.PANEL_PAGE -> {
-                val menu = activePanel ?: return
-                panelPage = (panelPage + target.key.value.toInt()).mod(panelPageCount(menu, clips.size))
+                val pages = when (activePanel) {
+                    KeyboardPanel.CLIPBOARD -> clipboardPageCount(clips.size, clipboardPageSize)
+                    KeyboardPanel.EMOJI -> emojiPageCount
+                    null -> return
+                }
+                panelPage = (panelPage + target.key.value.toInt()).mod(pages)
                 buildTargets()
                 invalidate()
                 return
             }
             KeyAction.PANEL_STATUS -> return
+            KeyAction.PASTE_CLIP -> {
+                target.clip?.let(onPasteClip)
+                return
+            }
             KeyAction.CLOSE_PANEL -> {
                 closePanel()
                 return
@@ -568,12 +697,21 @@ internal class KeyboardView(
             onKey(target.key)
             return
         }
-        if (!isAttachedToWindow) return
-        punctuationPopup?.dismiss()
+        val choices = target.key.value.map { it.toString() to { onKey(Key(it.toString())) } }
+        showPopup(target, choices, dp(48f))
+    }
 
-        val choices = target.key.value
-        val keyWidth = dp(48f).roundToInt().coerceAtMost((panel.width() / choices.length).coerceAtLeast(1))
-        val popupWidth = keyWidth * choices.length
+    private fun showClipActions(target: Target) {
+        val item = target.clip ?: return
+        val pinLabel = if (isPinned(item)) "고정 해제" else "고정"
+        showPopup(target, listOf(pinLabel to { onPinClip(item) }, "삭제" to { onDeleteClip(item) }), dp(84f))
+    }
+
+    private fun showPopup(target: Target, choices: List<Pair<String, () -> Unit>>, preferredWidth: Float) {
+        if (!isAttachedToWindow) return
+        keyPopup?.dismiss()
+        val keyWidth = preferredWidth.roundToInt().coerceAtMost((panel.width() / choices.size).coerceAtLeast(1))
+        val popupWidth = keyWidth * choices.size
         val popupHeight = dp(48f).roundToInt()
         val buttons = LinearLayout(context)
         val popup = PopupWindow(buttons, popupWidth, popupHeight, false)
@@ -581,24 +719,24 @@ internal class KeyboardView(
         popup.isOutsideTouchable = true
         popup.elevation = dp(4f)
         popup.setOnDismissListener {
-            if (punctuationPopup === popup) punctuationPopup = null
+            if (keyPopup === popup) keyPopup = null
         }
-        for (choice in choices) {
+        for ((label, action) in choices) {
             val button = Button(context).apply {
-                text = choice.toString()
+                text = label
                 minWidth = 0
                 minimumWidth = 0
                 setPadding(0, 0, 0, 0)
                 setOnClickListener {
                     popup.dismiss()
-                    onKey(Key(choice.toString()))
+                    action()
                 }
             }
             buttons.addView(button, LinearLayout.LayoutParams(keyWidth, popupHeight))
         }
         val x = (target.bounds.right.roundToInt() - popupWidth).coerceAtLeast(panel.left)
         val y = target.bounds.top.roundToInt() - height - popupHeight
-        punctuationPopup = popup
+        keyPopup = popup
         popup.showAsDropDown(this, x, y, Gravity.LEFT)
     }
 
@@ -632,7 +770,7 @@ internal class KeyboardView(
     }
 
     fun stopInput() {
-        punctuationPopup?.dismiss()
+        keyPopup?.dismiss()
         removeCallbacks(longPress)
         pressed = -1
         grip = null

@@ -1,5 +1,6 @@
 package com.core.jellykeybd.ime
 
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.res.Configuration
@@ -12,6 +13,10 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import androidx.core.view.inputmethod.EditorInfoCompat
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
 import com.core.jellykeybd.data.KeyboardPreferences
 import com.core.jellykeybd.data.PreferencesRepository
 import com.core.jellykeybd.keyboard.Board
@@ -35,10 +40,7 @@ class JellyInputMethodService : InputMethodService() {
     private lateinit var clipboard: ClipboardManager
     private lateinit var clipboardHistory: ClipboardHistory
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (info == null || clipboardAllowed(info)) {
-            val clips = clipboardHistory.capture()
-            keyboard?.updateClipboard(clips)
-        }
+        if (info == null || clipboardAllowed(info)) clipboardHistory.capture()
     }
     private var keyboard: KeyboardView? = null
     private var preferredLanguage = Board.KOREAN
@@ -51,7 +53,7 @@ class JellyInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         clipboard = getSystemService(ClipboardManager::class.java)
-        clipboardHistory = ClipboardHistory(clipboard)
+        clipboardHistory = ClipboardHistory(this, clipboard, scope) { keyboard?.updateClipboard(it) }
         clipboard.addPrimaryClipChangedListener(clipboardListener)
         repository = PreferencesRepository(this)
         scope.launch {
@@ -68,6 +70,10 @@ class JellyInputMethodService : InputMethodService() {
             this,
             ::handleKey,
             clipboardHistory::capture,
+            ::pasteClip,
+            clipboardHistory::isPinned,
+            clipboardHistory::togglePin,
+            clipboardHistory::remove,
             { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             { profile, placement, generation ->
                 scope.launch {
@@ -155,6 +161,7 @@ class JellyInputMethodService : InputMethodService() {
 
     override fun onDestroy() {
         clipboard.removePrimaryClipChangedListener(clipboardListener)
+        clipboardHistory.close()
         scope.cancel()
         super.onDestroy()
     }
@@ -172,10 +179,6 @@ class JellyInputMethodService : InputMethodService() {
                     shifted = false
                     updateKeyboard()
                 }
-            }
-            KeyAction.PASTE_CLIP -> if (clipboardAllowed(info)) {
-                session.text(connection, key.value)
-                keyboard?.closePanel()
             }
             KeyAction.VOWEL -> session.vowel(connection, key.value.single())
             KeyAction.CONSONANT -> session.consonant(connection, key.value, preferences.tapInterval.toLong())
@@ -195,8 +198,38 @@ class JellyInputMethodService : InputMethodService() {
                 updateKeyboard()
             }
             KeyAction.PICKER, KeyAction.PUNCTUATION, KeyAction.PANEL_PAGE,
-            KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL -> Unit
+            KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP -> Unit
         }
+    }
+
+    private fun pasteClip(item: ClipboardContent) {
+        val editor = info ?: return
+        if (!clipboardAllowed(editor)) return
+        val connection = currentInputConnection ?: return
+        when (item) {
+            is ClipboardContent.Text -> session.text(connection, item.value)
+            is ClipboardContent.Image -> {
+                val supported = EditorInfoCompat.getContentMimeTypes(editor).any {
+                    ClipDescription.compareMimeTypes(item.mimeType, it)
+                }
+                if (!supported) {
+                    Toast.makeText(this, "이 입력칸은 이미지 붙여넣기를 지원하지 않아요", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                session.finish(connection)
+                val content = InputContentInfoCompat(
+                    clipboardHistory.shareUri(item), ClipDescription("이미지", arrayOf(item.mimeType)), null
+                )
+                if (!InputConnectionCompat.commitContent(
+                        connection, editor, content, InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null
+                    )
+                ) {
+                    Toast.makeText(this, "이미지를 붙여넣을 수 없어요", Toast.LENGTH_SHORT).show()
+                    return
+                }
+            }
+        }
+        keyboard?.closePanel()
     }
 
     private fun updateKeyboard() {
