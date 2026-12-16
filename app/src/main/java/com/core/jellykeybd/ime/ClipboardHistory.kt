@@ -170,9 +170,10 @@ internal class ClipboardHistory(
 
     fun isPinned(item: ClipboardContent): Boolean = item in pinned
 
-    fun togglePin(item: ClipboardContent) {
-        if (item !in clips) return
-        if (!pinned.remove(item)) pinned.add(item)
+    fun togglePin(items: Set<ClipboardContent>) {
+        val current = items.intersect(clips.toSet())
+        if (current.isEmpty()) return
+        if (pinned.containsAll(current)) pinned.removeAll(current) else pinned.addAll(current)
         saveHistory()
         onChanged(snapshot)
     }

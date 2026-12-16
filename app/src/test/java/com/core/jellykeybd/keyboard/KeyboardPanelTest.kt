@@ -25,4 +25,31 @@ class KeyboardPanelTest {
         val keys = emojiRows(1).flatMap { it.keys }
         assertTrue(keys.any { it.action == KeyAction.TEXT && it.value == "❤️" })
     }
+
+    @Test
+    fun holdSelectsBeforeReleaseAndDoesNotPasteOrToggleAgain() {
+        val events = mutableListOf<String>()
+        val press = ClipboardPress<String>({ events.add("select $it") }, { events.add("tap $it") })
+        press.start("image")
+        press.hold()
+        assertEquals(listOf("select image"), events)
+        press.release(650)
+        assertEquals(listOf("select image"), events)
+    }
+
+    @Test
+    fun delayedHoldCallbackAndCanceledTouchesCannotPaste() {
+        val events = mutableListOf<String>()
+        val press = ClipboardPress<String>({ events.add("select $it") }, { events.add("tap $it") })
+        press.start("text")
+        press.release(ClipboardPress.HOLD_MS)
+        press.hold()
+        press.start("canceled")
+        press.cancel()
+        press.hold()
+        press.release(500)
+        press.start("short")
+        press.release(100)
+        assertEquals(listOf("select text", "tap short"), events)
+    }
 }
