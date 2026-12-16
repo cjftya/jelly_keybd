@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.LinearLayout
@@ -94,6 +95,10 @@ internal class KeyboardView(
     private var clipboardAvailable = false
     private var keyPopup: PopupWindow? = null
     private var pressed = -1
+    private val typingTouches = TypingTouches<Target>()
+    private var typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
+    private var typingLongPressConsumed = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var toolPressed = 0
     private var grip: Grip? = null
     private var dragStart: Placement? = null
@@ -104,19 +109,22 @@ internal class KeyboardView(
 
     private val longPress = object : Runnable {
         override fun run() {
-            val target = targets.getOrNull(pressed) ?: return
+            val typingTarget = typingTouches.heldTarget(typingLongPressPointer)
+            val target = typingTarget ?: targets.getOrNull(pressed) ?: return
             val key = target.key
             val alternate = key.alternate
             if (target.clip != null) {
                 consumedPress = true
                 haptic()
             } else if (alternate != null) {
-                consumedPress = true
+                if (typingTarget != null) typingLongPressConsumed = true else consumedPress = true
                 onKey(Key(alternate))
             } else if (key.action == KeyAction.DELETE) {
-                consumedPress = true
+                if (typingTarget != null) typingLongPressConsumed = true else consumedPress = true
                 onKey(key)
-                postDelayed(this, 65)
+                if (typingTouches.heldTarget(typingLongPressPointer) != null || pressed >= 0) {
+                    postDelayed(this, 65)
+                }
             }
         }
     }
@@ -512,7 +520,7 @@ internal class KeyboardView(
             val primary = action == KeyAction.TEXT || action == KeyAction.CONSONANT ||
                 action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             paint.color = when {
-                index == pressed -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
+                index == pressed || typingTouches.isHeld(target) -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
                 primary -> keyColor
                 else -> utility
             }
@@ -626,6 +634,7 @@ internal class KeyboardView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!panel.contains(event.x.toInt(), event.y.toInt())) return false
+                if (startTypingTouch(event)) return true
                 pointer = event.getPointerId(0)
                 downX = event.rawX
                 downY = event.rawY
@@ -654,33 +663,65 @@ internal class KeyboardView(
                 }
                 invalidate()
             }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (pointer == MotionEvent.INVALID_POINTER_ID) startTypingTouch(event)
+            }
             MotionEvent.ACTION_MOVE -> {
-                if (event.getPointerId(0) != pointer) return true
+                if (pointer == MotionEvent.INVALID_POINTER_ID) {
+                    for (index in 0 until event.pointerCount) {
+                        val id = event.getPointerId(index)
+                        val target = typingTouches.heldTarget(id) ?: continue
+                        if (!withinTypingBounds(target, event.getX(index), event.getY(index))) {
+                            finishTypingTouch(id, accepted = false)
+                        }
+                    }
+                    return true
+                }
+                val index = event.findPointerIndex(pointer)
+                if (index < 0) return true
+                val x = event.getX(index)
+                val y = event.getY(index)
                 val action = grip
                 val start = dragStart
                 if (action != null && start != null) {
-                    val next = geometry?.drag(start, action, (event.rawX - downX).roundToInt(),
-                        (event.rawY - downY).roundToInt())
+                    val dx = event.rawX - event.x + x - downX
+                    val dy = event.rawY - event.y + y - downY
+                    if (placement == start && dx * dx + dy * dy <= touchSlop * touchSlop) return true
+                    val next = geometry?.drag(start, action, dx.roundToInt(), dy.roundToInt())
                     if (next != null && placement != next) {
                         val changedHeight = placement?.let { it.height + it.bottom } != next.height + next.bottom
                         placement = next
                         if (changedHeight) requestLayout() else buildTargets()
                         invalidate()
                     }
-                } else if (targets.getOrNull(pressed)?.bounds?.contains(event.x, event.y) == false) {
+                } else if (targets.getOrNull(pressed)?.bounds?.contains(x, y) == false) {
                     pressed = -1
                     removeCallbacks(longPress)
                     invalidate()
                 }
             }
-            MotionEvent.ACTION_UP -> {
-                val target = targets.getOrNull(pressed)?.takeIf { it.bounds.contains(event.x, event.y) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                val x = event.getX(index)
+                val y = event.getY(index)
+                if (id != pointer) {
+                    val held = typingTouches.heldTarget(id) ?: return true
+                    val accepted = !event.isCanceledPointerUp() && withinTypingBounds(held, x, y)
+                    finishTypingTouch(id, accepted)
+                    return true
+                }
+                if (event.isCanceledPointerUp()) {
+                    cancelGesture()
+                    return true
+                }
+                val target = targets.getOrNull(pressed)?.takeIf { it.bounds.contains(x, y) }
                 val moved = placement != dragStart && grip != null
                 if (moved) {
                     val current = checkNotNull(placement)
                     localPlacement = geometry?.save(current)
                     onPlacement(profile, localPlacement, preferences.resetGeneration)
-                } else if (toolPressed != 0 && toolPressed == toolbarActionAt(event.x, event.y)) {
+                } else if (toolPressed != 0 && toolPressed == toolbarActionAt(x, y)) {
                     haptic()
                     when (toolPressed) {
                         RESET_ID -> resetPlacement()
@@ -698,13 +739,76 @@ internal class KeyboardView(
                 }
                 stopInput()
             }
-            MotionEvent.ACTION_POINTER_UP -> {
-                if (event.getPointerId(event.actionIndex) == pointer) cancelGesture()
-            }
             MotionEvent.ACTION_CANCEL -> cancelGesture()
         }
         return true
     }
+
+    private fun startTypingTouch(event: MotionEvent): Boolean {
+        if (activePanel != null) return false
+        val index = event.actionIndex
+        val x = event.getX(index)
+        val y = event.getY(index)
+        val target = targets.firstOrNull { it.bounds.contains(x, y) } ?: return false
+        val key = target.key
+        when (key.action) {
+            KeyAction.TEXT, KeyAction.CONSONANT, KeyAction.VOWEL, KeyAction.SPACE, KeyAction.DELETE -> Unit
+            else -> return false
+        }
+
+        val singleTouch = typingTouches.isEmpty
+        if (!singleTouch) {
+            // Overlapping typing taps take priority over starting a hold or repeating delete.
+            if (typingLongPressConsumed) finishTypingTouch(typingLongPressPointer, accepted = false)
+            clearTypingLongPress()
+        }
+        val id = event.getPointerId(index)
+        typingTouches.press(id, target)
+        if (singleTouch) {
+            val delay = when {
+                preferences.repeatDelete && key.action == KeyAction.DELETE -> 380L
+                key.alternate != null -> 450L
+                else -> 0L
+            }
+            if (delay > 0L) {
+                typingLongPressPointer = id
+                postDelayed(longPress, delay)
+            }
+        }
+        haptic()
+        invalidate()
+        return true
+    }
+
+    private fun withinTypingBounds(target: Target, x: Float, y: Float): Boolean {
+        val bounds = target.bounds
+        val slop = minOf(touchSlop, dp(6f), bounds.width() / 4f, bounds.height() / 4f)
+        return x >= bounds.left - slop && x < bounds.right + slop &&
+            y >= bounds.top - slop && y < bounds.bottom + slop
+    }
+
+    private fun finishTypingTouch(id: Int, accepted: Boolean) {
+        val longPressConsumed = id == typingLongPressPointer && typingLongPressConsumed
+        if (id == typingLongPressPointer) clearTypingLongPress()
+        typingTouches.finish(id, accepted && !longPressConsumed)
+        while (true) {
+            val target = typingTouches.nextReleased() ?: break
+            keyPopup?.dismiss()
+            // A preceding tap can consume one-shot Shift and redraw the same key in lowercase.
+            val current = targets.firstOrNull { it.bounds == target.bounds && it.key.action == target.key.action }
+            activate(current ?: target)
+        }
+        invalidate()
+    }
+
+    private fun clearTypingLongPress() {
+        removeCallbacks(longPress)
+        typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
+        typingLongPressConsumed = false
+    }
+
+    private fun MotionEvent.isCanceledPointerUp(): Boolean =
+        Build.VERSION.SDK_INT >= 33 && flags and MotionEvent.FLAG_CANCELED != 0
 
     private fun toolbarActionAt(x: Float, y: Float) = when {
         emoji.contains(x, y) -> EMOJI_ID
@@ -845,7 +949,8 @@ internal class KeyboardView(
 
     fun stopInput() {
         keyPopup?.dismiss()
-        removeCallbacks(longPress)
+        clearTypingLongPress()
+        typingTouches.clear()
         pressed = -1
         grip = null
         dragStart = null
