@@ -69,6 +69,13 @@ class JellyInputMethodService : InputMethodService() {
         return KeyboardView(
             this,
             ::handleKey,
+            { steps ->
+                currentInputConnection?.let { connection ->
+                    session.finish(connection)
+                    val code = if (steps < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+                    repeat(kotlin.math.abs(steps)) { sendDownUpKeyEvents(code) }
+                }
+            },
             { clipboardHistory.capture(retryImages = true) },
             ::pasteClip,
             clipboardHistory::isPinned,

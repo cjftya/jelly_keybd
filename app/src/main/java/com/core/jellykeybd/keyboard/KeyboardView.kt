@@ -37,6 +37,7 @@ import kotlin.math.roundToInt
 internal class KeyboardView(
     context: Context,
     private val onKey: (Key) -> Unit,
+    private val moveCursor: (Int) -> Unit,
     private val readClipboard: () -> ClipboardSnapshot,
     private val onPasteClip: (ClipboardContent) -> Unit,
     private val isPinned: (ClipboardContent) -> Boolean,
@@ -93,6 +94,8 @@ internal class KeyboardView(
     private var clipboardPageSize = 6
     private var clipboardAvailable = false
     private var pressed = -1
+    private val gestures = android.util.SparseArray<TypingGesture>()
+    private var repeats = 0
     private val typingTouches = TypingTouches<Target>()
     private var typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
     private var typingLongPressConsumed = false
@@ -129,7 +132,7 @@ internal class KeyboardView(
                 if (typingTarget != null) typingLongPressConsumed = true else consumedPress = true
                 onKey(key)
                 if (typingTouches.heldTarget(typingLongPressPointer) != null || pressed >= 0) {
-                    postDelayed(this, 65)
+                    postDelayed(this, deleteInterval(repeats++))
                 }
             }
         }
@@ -853,14 +856,17 @@ internal class KeyboardView(
                 invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                if (pointer == MotionEvent.INVALID_POINTER_ID) startTypingTouch(event)
+                if (pointer == MotionEvent.INVALID_POINTER_ID) {
+                    for (i in 0 until gestures.size()) gestures.valueAt(i).disableCursor()
+                    startTypingTouch(event)
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 if (pointer == MotionEvent.INVALID_POINTER_ID) {
                     for (index in 0 until event.pointerCount) {
                         val id = event.getPointerId(index)
                         val target = typingTouches.heldTarget(id) ?: continue
-                        if (!withinTypingBounds(target, event.getX(index), event.getY(index))) {
+                        if (!trackTyping(event, index, target)) {
                             finishTypingTouch(id, accepted = false)
                         }
                     }
@@ -897,7 +903,8 @@ internal class KeyboardView(
                 val y = event.getY(index)
                 if (id != pointer) {
                     val held = typingTouches.heldTarget(id) ?: return true
-                    val accepted = !event.isCanceledPointerUp() && withinTypingBounds(held, x, y)
+                    val accepted = !event.isCanceledPointerUp() && trackTyping(event, index, held) &&
+                        gestures.get(id)?.dragging == false
                     finishTypingTouch(id, accepted)
                     return true
                 }
@@ -962,6 +969,8 @@ internal class KeyboardView(
             clearTypingLongPress()
         }
         val id = event.getPointerId(index)
+        gestures.put(id, TypingGesture(x / dp(1f), y / dp(1f), event.eventTime,
+            event.pointerCount == 1 && key.action == KeyAction.SPACE))
         typingTouches.press(id, target)
         if (singleTouch) {
             val delay = when {
@@ -979,9 +988,19 @@ internal class KeyboardView(
         return true
     }
 
-    private fun withinTypingBounds(target: Target, x: Float, y: Float): Boolean {
+    private fun trackTyping(event: MotionEvent, index: Int, target: Target): Boolean {
+        val gesture = gestures.get(event.getPointerId(index)) ?: return false
+        val x = event.getX(index)
+        val y = event.getY(index)
+        val density = dp(1f)
+        val steps = gesture.cursorSteps(x / density, y / density)
+        if (steps != 0) moveCursor(steps)
+        if (gesture.dragging) return true
         val bounds = target.bounds
-        val slop = minOf(touchSlop, dp(6f), bounds.width() / 4f, bounds.height() / 4f)
+        val size = minOf(bounds.width(), bounds.height()) / density
+        val base = minOf(touchSlop / density, 6f, size / 4f)
+        val slop = if (target.key.action == KeyAction.DELETE) dp(base)
+            else dp(gesture.tapSlop(x / density, y / density, event.eventTime, base, size))
         return x >= bounds.left - slop && x < bounds.right + slop &&
             y >= bounds.top - slop && y < bounds.bottom + slop
     }
@@ -989,6 +1008,7 @@ internal class KeyboardView(
     private fun finishTypingTouch(id: Int, accepted: Boolean) {
         val longPressConsumed = id == typingLongPressPointer && typingLongPressConsumed
         if (id == typingLongPressPointer) clearTypingLongPress()
+        gestures.remove(id)
         typingTouches.finish(id, accepted && !longPressConsumed)
         while (true) {
             val target = typingTouches.nextReleased() ?: break
@@ -1000,6 +1020,7 @@ internal class KeyboardView(
     }
 
     private fun clearTypingLongPress() {
+        repeats = 0
         removeCallbacks(longPress)
         typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
         typingLongPressConsumed = false
@@ -1149,6 +1170,7 @@ internal class KeyboardView(
     fun stopInput() {
         clipboardPress.cancel()
         clearTypingLongPress()
+        gestures.clear()
         typingTouches.clear()
         pressed = -1
         grip = null
