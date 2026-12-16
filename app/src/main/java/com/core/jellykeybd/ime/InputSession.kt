@@ -50,6 +50,14 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         }
     }
 
+    fun space(connection: InputConnection, finishCompositionFirst: Boolean) {
+        if (finishCompositionFirst && engine.composing.isNotEmpty()) {
+            finish(connection)
+        } else {
+            text(connection, " ")
+        }
+    }
+
     fun text(connection: InputConnection, value: String) {
         finish(connection)
         connection.commitText(value, 1)

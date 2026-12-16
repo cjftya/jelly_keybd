@@ -195,7 +195,7 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.CONSONANT -> session.consonant(connection, key.value, preferences.tapInterval.toLong())
             KeyAction.DELETE -> session.delete(connection)
             KeyAction.ENTER -> session.enter(connection, info)
-            KeyAction.SPACE -> session.text(connection, " ")
+            KeyAction.SPACE -> session.space(connection, finishCompositionFirst = mode.board == Board.KOREAN)
             KeyAction.SHIFT -> {
                 shifted = !shifted
                 updateKeyboard()

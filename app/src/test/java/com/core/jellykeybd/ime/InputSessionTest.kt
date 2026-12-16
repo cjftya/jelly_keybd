@@ -40,6 +40,36 @@ class InputSessionTest {
         assertEquals(listOf("finishComposingText", "setComposingText:ㄱ"), edits)
     }
 
+    @Test fun cheonjiinSpaceFinishesCompositionBeforeInsertingASpace() {
+        session.consonant(editor, "ㄱㅋㄲ", 650)
+        session.vowel(editor, 'ㅣ')
+        session.vowel(editor, 'ㆍ')
+        edits.clear()
+
+        session.space(editor, finishCompositionFirst = true)
+        assertEquals(listOf("finishComposingText"), edits)
+
+        session.space(editor, finishCompositionFirst = true)
+        assertEquals(listOf("finishComposingText", "commitText: "), edits)
+    }
+
+    @Test fun cheonjiinSpaceLetsTheSameKeyStartANewCompositionWithoutWaiting() {
+        session.consonant(editor, "ㄱㅋㄲ", 650)
+        edits.clear()
+
+        session.space(editor, finishCompositionFirst = true)
+        session.consonant(editor, "ㄱㅋㄲ", 650)
+        assertEquals(listOf("finishComposingText", "setComposingText:ㄱ"), edits)
+    }
+
+    @Test fun qwertySpaceInsertsASpaceOnTheFirstTap() {
+        session.text(editor, "A")
+        edits.clear()
+
+        session.space(editor, finishCompositionFirst = false)
+        assertEquals(listOf("commitText: "), edits)
+    }
+
     @Test fun newEditorDoesNotInheritThePreviousComposition() {
         session.consonant(editor, "ㄱㅋㄲ", 650)
         session.finish(editor)
