@@ -16,6 +16,8 @@ private val Context.keyboardDataStore by preferencesDataStore("keyboard_settings
 
 enum class KeyboardTheme(val label: String) { SYSTEM("시스템"), LIGHT("라이트"), DARK("다크") }
 
+enum class KoreanLayout(val label: String) { CHEONJIIN("천지인"), QWERTY("쿼티") }
+
 data class KeyboardPreferences(
     val theme: KeyboardTheme = KeyboardTheme.SYSTEM,
     val fontScale: Float = 1f,
@@ -23,11 +25,13 @@ data class KeyboardPreferences(
     val repeatDelete: Boolean = true,
     val tapInterval: Int = 650,
     val placements: Map<String, SavedPlacement> = emptyMap(),
-    val resetGeneration: Int = 0
+    val resetGeneration: Int = 0,
+    val koreanLayout: KoreanLayout = KoreanLayout.CHEONJIIN
 )
 
 class PreferencesRepository(context: Context) {
     private val store = context.applicationContext.keyboardDataStore
+    private val koreanLayout = stringPreferencesKey("korean_layout")
     private val theme = stringPreferencesKey("theme")
     private val font = floatPreferencesKey("font")
     private val haptics = intPreferencesKey("haptics")
@@ -52,10 +56,12 @@ class PreferencesRepository(context: Context) {
             preferences[repeat] != 0,
             (preferences[interval] ?: 650).coerceIn(300, 1200),
             placements,
-            preferences[generation] ?: 0
+            preferences[generation] ?: 0,
+            KoreanLayout.entries.firstOrNull { it.name == preferences[koreanLayout] } ?: KoreanLayout.CHEONJIIN
         )
     }
 
+    suspend fun koreanLayout(value: KoreanLayout) { store.edit { it[koreanLayout] = value.name } }
     suspend fun theme(value: KeyboardTheme) { store.edit { it[theme] = value.name } }
     suspend fun font(value: Float) { store.edit { it[font] = value } }
     suspend fun haptics(value: Int) { store.edit { it[haptics] = value } }

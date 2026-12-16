@@ -6,14 +6,16 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.core.jellykeybd.engine.CheonjiinEngine
 import com.core.jellykeybd.engine.CompositionUpdate
+import com.core.jellykeybd.engine.QwertyHangulEngine
 
 internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::uptimeMillis) {
     private data class PunctuationComposition(val symbols: String, val index: Int)
 
     private val engine = CheonjiinEngine()
+    private val qwertyEngine = QwertyHangulEngine()
     private var punctuationComposition: PunctuationComposition? = null
-    private val hasComposition: Boolean
-        get() = engine.composing.isNotEmpty() || punctuationComposition != null
+    private val composingLength: Int get() = engine.composing.length + qwertyEngine.composing.length
+    private val hasComposition: Boolean get() = composingLength > 0 || punctuationComposition != null
 
     private var selectionStart = -1
     private var selectionEnd = -1
@@ -21,6 +23,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
 
     fun start(info: EditorInfo?) {
         engine.reset()
+        qwertyEngine.reset()
         punctuationComposition = null
         selectionStart = info?.initialSelStart ?: -1
         selectionEnd = info?.initialSelEnd ?: -1
@@ -48,14 +51,20 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         apply(connection, engine.vowel(stroke), previous)
     }
 
+    fun jamo(connection: InputConnection, jamo: Char) {
+        if (punctuationComposition != null) finish(connection)
+        val previous = qwertyEngine.composing.length
+        apply(connection, qwertyEngine.input(jamo), previous)
+    }
+
     fun delete(connection: InputConnection) {
         if (punctuationComposition != null) {
             connection.commitText("", 1)
             finish(connection)
             return
         }
-        val previous = engine.composing.length
-        val update = engine.backspace()
+        val previous = composingLength
+        val update = qwertyEngine.backspace() ?: engine.backspace()
         when {
             update != null -> apply(connection, update, previous)
             selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd ->
@@ -108,6 +117,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     fun finish(connection: InputConnection?) {
         if (hasComposition) connection?.finishComposingText()
         engine.reset()
+        qwertyEngine.reset()
         punctuationComposition = null
         pendingCursor = -1
     }

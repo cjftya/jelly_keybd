@@ -1,5 +1,7 @@
 package com.core.jellykeybd.engine
 
+import com.core.jellykeybd.engine.HangulComposer.clusters
+
 /** The editor replaces its current composing range with committed + composing. */
 data class CompositionUpdate(val committed: String, val composing: String)
 
@@ -152,21 +154,22 @@ class CheonjiinEngine {
             "ㅡㆍㆍㅣ" to 'ㅝ', "ㅡㆍㆍㅣㅣ" to 'ㅞ', "ㅡㆍㅣ" to 'ㅟ', "ㅡㅣ" to 'ㅢ'
         )
         val prefixes = vowels.keys.flatMap { keys -> (1..keys.length).map(keys::take) }.toSet()
-        val clusters = mapOf(
-            "ㄱㅅ" to 'ㄳ', "ㄴㅈ" to 'ㄵ', "ㄴㅎ" to 'ㄶ', "ㄹㄱ" to 'ㄺ', "ㄹㅁ" to 'ㄻ',
-            "ㄹㅂ" to 'ㄼ', "ㄹㅅ" to 'ㄽ', "ㄹㅌ" to 'ㄾ', "ㄹㅍ" to 'ㄿ',
-            "ㄹㅎ" to 'ㅀ', "ㅂㅅ" to 'ㅄ'
-        )
     }
 }
 
 internal object HangulComposer {
     private const val INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
-    private const val VOWELS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+    const val vowels = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
     const val finals = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
 
+    val clusters = mapOf(
+        "ㄱㅅ" to 'ㄳ', "ㄴㅈ" to 'ㄵ', "ㄴㅎ" to 'ㄶ', "ㄹㄱ" to 'ㄺ', "ㄹㅁ" to 'ㄻ',
+        "ㄹㅂ" to 'ㄼ', "ㄹㅅ" to 'ㄽ', "ㄹㅌ" to 'ㄾ', "ㄹㅍ" to 'ㄿ',
+        "ㄹㅎ" to 'ㅀ', "ㅂㅅ" to 'ㅄ'
+    )
+
     fun compose(initial: Char, vowel: Char, tail: Char?): String {
-        val offset = (INITIALS.indexOf(initial) * 21 + VOWELS.indexOf(vowel)) * 28
+        val offset = (INITIALS.indexOf(initial) * 21 + vowels.indexOf(vowel)) * 28
         return (0xAC00 + offset + finals.indexOf(tail ?: ' ')).toChar().toString()
     }
 }

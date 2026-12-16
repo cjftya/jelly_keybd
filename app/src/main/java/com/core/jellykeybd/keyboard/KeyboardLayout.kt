@@ -1,11 +1,13 @@
 package com.core.jellykeybd.keyboard
 
 internal enum class Board(val symbolPages: Int = 0) {
-    KOREAN, ENGLISH, NUMBERS, SYMBOLS(3), QWERTY_SYMBOLS(2), PHONE
+    KOREAN, KOREAN_QWERTY, ENGLISH, NUMBERS, SYMBOLS(3), QWERTY_SYMBOLS(2), PHONE;
+
+    val isKorean: Boolean get() = this == KOREAN || this == KOREAN_QWERTY
 }
 
 internal enum class KeyAction {
-    TEXT, VOWEL, CONSONANT, DELETE, ENTER, LANGUAGE, NUMBER, SYMBOL, SHIFT, SPACE, PICKER,
+    TEXT, HANGUL_JAMO, VOWEL, CONSONANT, DELETE, ENTER, LANGUAGE, NUMBER, SYMBOL, SHIFT, SPACE, PICKER,
     RETURN_TO_LETTERS, NEXT_SYMBOL_PAGE, PUNCTUATION, PASTE_CLIP, PANEL_PAGE, PANEL_STATUS, CLOSE_PANEL,
     CLIPBOARD_SYSTEM_PASTE, CLIPBOARD_CANCEL_SELECTION, CLIPBOARD_SELECT_ALL,
     CLIPBOARD_DELETE_SELECTION, CLIPBOARD_CANCEL_DELETE, CLIPBOARD_CONFIRM_DELETE, CLIPBOARD_PIN_SELECTION
@@ -35,9 +37,10 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
     val symbols = Key("!#1", KeyAction.SYMBOL)
     val space = Key("⎵", KeyAction.SPACE)
     val apostrophe = Key("'")
-    val letters = Key(if (mode.alphabet == Board.KOREAN) "가" else "ABC", KeyAction.RETURN_TO_LETTERS)
+    val letters = Key(if (mode.alphabet.isKorean) "가" else "ABC", KeyAction.RETURN_TO_LETTERS)
     val punctuation = Key(".,?!", KeyAction.PUNCTUATION)
     fun text(row: String) = row.map { Key(it.toString()) }
+    fun jamo(row: String) = row.map { Key(it.toString(), KeyAction.HANGUL_JAMO) }
     fun consonants(digits: String, vararg groups: String) = groups.mapIndexed { index, group ->
         Key(group.take(2), KeyAction.CONSONANT, group, alternate = digits[index].toString())
     }
@@ -46,6 +49,13 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
             first.copy(weight = 1.35f), language, apostrophe.copy(alternate = ","),
             space.copy(weight = 4.3f), Key("."), enter.copy(weight = 1.35f)
         )
+    )
+    fun qwertyLetters(first: List<Key>, second: List<Key>, third: List<Key>) = listOf(
+        KeyRow(text("1234567890"), heightWeight = .8f),
+        KeyRow(first),
+        KeyRow(second, sideInset = .5f),
+        KeyRow(listOf(Key("⇧", KeyAction.SHIFT, weight = 1.5f)) + third + delete.copy(weight = 1.5f)),
+        qwertyBottom(symbols)
     )
     fun pageKey(weight: Float) =
         Key("${symbolPage + 1}/${board.symbolPages}", KeyAction.NEXT_SYMBOL_PAGE, weight = weight)
@@ -62,15 +72,15 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
                     consonants("0", "ㅇㅁ") + space + apostrophe
             )
         )
-        Board.ENGLISH -> listOf(
-            KeyRow(text("1234567890"), heightWeight = .8f),
-            KeyRow(text(if (shifted) "QWERTYUIOP" else "qwertyuiop")),
-            KeyRow(text(if (shifted) "ASDFGHJKL" else "asdfghjkl"), sideInset = .5f),
-            KeyRow(
-                listOf(Key("⇧", KeyAction.SHIFT, weight = 1.5f)) +
-                    text(if (shifted) "ZXCVBNM" else "zxcvbnm") + delete.copy(weight = 1.5f)
-            ),
-            qwertyBottom(symbols)
+        Board.KOREAN_QWERTY -> qwertyLetters(
+            jamo(if (shifted) "ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ" else "ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ"),
+            jamo("ㅁㄴㅇㄹㅎㅗㅓㅏㅣ"),
+            jamo("ㅋㅌㅊㅍㅠㅜㅡ")
+        )
+        Board.ENGLISH -> qwertyLetters(
+            text(if (shifted) "QWERTYUIOP" else "qwertyuiop"),
+            text(if (shifted) "ASDFGHJKL" else "asdfghjkl"),
+            text(if (shifted) "ZXCVBNM" else "zxcvbnm")
         )
         Board.NUMBERS -> listOf(
             KeyRow(text("123") + delete),
@@ -112,7 +122,7 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
                 KeyRow(text(first)),
                 KeyRow(text(second)),
                 KeyRow(listOf(pageKey(1.5f)) + text(third) + delete.copy(weight = 1.5f)),
-                qwertyBottom(Key("ABC", KeyAction.RETURN_TO_LETTERS))
+                qwertyBottom(letters)
             )
         }
     }

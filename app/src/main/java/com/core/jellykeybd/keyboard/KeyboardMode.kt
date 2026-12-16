@@ -1,6 +1,8 @@
 package com.core.jellykeybd.keyboard
 
 internal class KeyboardMode {
+    private var koreanBoard = Board.KOREAN
+
     var board = Board.KOREAN
         private set
     var alphabet = Board.KOREAN
@@ -9,12 +11,19 @@ internal class KeyboardMode {
         private set
 
     fun reset(initial: Board, preferredLanguage: Board) {
-        board = initial
-        alphabet = when (initial) {
-            Board.KOREAN, Board.ENGLISH -> initial
+        board = if (initial.isKorean) koreanBoard else initial
+        alphabet = when {
+            board.isKorean || board == Board.ENGLISH -> board
+            preferredLanguage.isKorean -> koreanBoard
             else -> preferredLanguage
         }
         symbolPage = 0
+    }
+
+    fun setKoreanBoard(value: Board) {
+        koreanBoard = value
+        if (board.isKorean) board = value
+        if (alphabet.isKorean) alphabet = value
     }
 
     fun select(action: KeyAction) {
@@ -25,12 +34,15 @@ internal class KeyboardMode {
 
         board = when (action) {
             KeyAction.LANGUAGE -> {
-                alphabet = if (alphabet == Board.KOREAN) Board.ENGLISH else Board.KOREAN
+                alphabet = if (alphabet.isKorean) Board.ENGLISH else koreanBoard
                 alphabet
             }
             KeyAction.RETURN_TO_LETTERS -> alphabet
             KeyAction.NUMBER -> Board.NUMBERS
-            KeyAction.SYMBOL -> if (board == Board.ENGLISH) Board.QWERTY_SYMBOLS else Board.SYMBOLS
+            KeyAction.SYMBOL -> when (board) {
+                Board.ENGLISH, Board.KOREAN_QWERTY -> Board.QWERTY_SYMBOLS
+                else -> Board.SYMBOLS
+            }
             else -> return
         }
         symbolPage = 0
