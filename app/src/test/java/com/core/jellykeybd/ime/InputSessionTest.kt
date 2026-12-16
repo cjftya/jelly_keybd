@@ -70,36 +70,64 @@ class InputSessionTest {
         assertEquals(listOf("commitText: "), edits)
     }
 
-    @Test fun punctuationAppendsEachSymbolThenWrapsAround() {
+    @Test fun punctuationReplacesOneComposingSymbolUntilSpaceConfirmsIt() {
         session.selection(editor, 3, 3, -1)
-        repeat(5) { session.punctuation(editor, ".,?!") }
-        session.selection(editor, 5, 5, -1)
-        session.selection(editor, 8, 8, -1)
+        session.punctuation(editor, ".,?!")
+        session.selection(editor, 4, 4, 4)
+        repeat(4) { session.punctuation(editor, ".,?!") }
+        session.space(editor, finishCompositionFirst = false)
+        session.space(editor, finishCompositionFirst = false)
         session.punctuation(editor, ".,?!")
 
-        assertEquals(listOf("commitText:.", "commitText:,", "commitText:?", "commitText:!", "commitText:.", "commitText:,"), edits)
+        assertEquals(
+            listOf(
+                "setComposingText:.", "setComposingText:,", "setComposingText:?",
+                "setComposingText:!", "setComposingText:.", "finishComposingText",
+                "commitText: ", "setComposingText:."
+            ),
+            edits
+        )
     }
 
     @Test fun punctuationStartsOverAfterCursorMovesOrAnotherKeyIsEntered() {
         session.selection(editor, 3, 3, -1)
         session.punctuation(editor, ".,?!")
-        session.selection(editor, 4, 4, -1)
+        session.selection(editor, 4, 4, 4)
         session.selection(editor, 1, 1, -1)
         session.punctuation(editor, ".,?!")
         session.text(editor, "x")
         session.punctuation(editor, ".,?!")
         session.punctuation(editor, ".,-/")
 
-        assertEquals(listOf("commitText:.", "commitText:.", "commitText:x", "commitText:.", "commitText:."), edits)
+        assertEquals(
+            listOf(
+                "setComposingText:.", "finishComposingText", "setComposingText:.",
+                "finishComposingText", "commitText:x", "setComposingText:.",
+                "finishComposingText", "setComposingText:."
+            ),
+            edits
+        )
     }
 
-    @Test fun punctuationFinishesHangulAndDoesNotConsumeTheNextSpace() {
+    @Test fun punctuationFinishesHangulAndSpaceConfirmsTheSymbol() {
         session.consonant(editor, "ㄱㅋㄲ", 650)
         edits.clear()
         session.punctuation(editor, ".,?!")
         session.space(editor, finishCompositionFirst = true)
 
-        assertEquals(listOf("finishComposingText", "commitText:.", "commitText: "), edits)
+        assertEquals(listOf("finishComposingText", "setComposingText:.", "finishComposingText"), edits)
+    }
+
+    @Test fun backspaceRemovesThePendingSymbolAndResetsTheCycle() {
+        session.punctuation(editor, ".,?!")
+        session.punctuation(editor, ".,?!")
+        session.delete(editor)
+        session.punctuation(editor, ".,?!")
+
+        assertEquals(
+            listOf("setComposingText:.", "setComposingText:,", "commitText:", "finishComposingText", "setComposingText:."),
+            edits
+        )
     }
 
     @Test fun newEditorDoesNotInheritThePreviousComposition() {
