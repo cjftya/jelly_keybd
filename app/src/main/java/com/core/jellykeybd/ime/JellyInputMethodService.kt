@@ -74,6 +74,7 @@ class JellyInputMethodService : InputMethodService() {
             clipboardHistory::isPinned,
             clipboardHistory::togglePin,
             clipboardHistory::remove,
+            ::systemPaste,
             { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             { profile, placement, generation ->
                 scope.launch {
@@ -108,6 +109,11 @@ class JellyInputMethodService : InputMethodService() {
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(attribute, restarting)
         if (clipboardAllowed(attribute)) clipboardHistory.capture()
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        if (clipboardAllowed(info)) clipboardHistory.capture()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -153,7 +159,7 @@ class JellyInputMethodService : InputMethodService() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && event.isTracking && keyboard?.hasOpenPanel == true) {
-            if (!event.isCanceled) keyboard?.closePanel()
+            if (!event.isCanceled && keyboard?.clearClipSelection() != true) keyboard?.closePanel()
             return true
         }
         return super.onKeyUp(keyCode, event)
@@ -203,7 +209,20 @@ class JellyInputMethodService : InputMethodService() {
                 updateKeyboard()
             }
             KeyAction.PICKER, KeyAction.PUNCTUATION, KeyAction.PANEL_PAGE,
-            KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP -> Unit
+            KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP,
+            KeyAction.CLIPBOARD_SYSTEM_PASTE, KeyAction.CLIPBOARD_CANCEL_SELECTION,
+            KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
+        }
+    }
+
+    private fun systemPaste() {
+        if (!clipboardAllowed(info)) return
+        val connection = currentInputConnection ?: return
+        session.finish(connection)
+        if (connection.performContextMenuAction(android.R.id.paste)) {
+            keyboard?.closePanel()
+        } else {
+            Toast.makeText(this, "이 입력칸에서 붙여넣기를 실행할 수 없어요", Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -14,20 +14,22 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 internal sealed interface ClipboardContent {
     data class Text(val value: String) : ClipboardContent
     data class Image(val file: File, val mimeType: String, val thumbnail: Bitmap) : ClipboardContent
 }
 
-internal enum class ClipboardReadState { READY, LOADING_IMAGES, UNREADABLE_IMAGES }
+internal enum class ClipboardReadState { READY, RESTORING, LOADING_IMAGES, UNREADABLE_IMAGES }
 
 internal data class ClipboardSnapshot(
     val items: List<ClipboardContent> = emptyList(),
@@ -43,25 +45,40 @@ internal class ClipboardHistory(
     private val clips = mutableListOf<ClipboardContent>()
     private val pinned = mutableSetOf<ClipboardContent>()
     private val sharedUntil = mutableMapOf<File, Long>()
-    private val cache = File(context.cacheDir, "clipboard")
-    private val sessionDirectory = File(cache, UUID.randomUUID().toString())
+    private val store = context.getSharedPreferences("clipboard_history", Context.MODE_PRIVATE)
+    private val imageDirectory = File(context.filesDir, "clipboard")
+    private var restoring = true
+    private var captureAfterRestore = false
+    private var savedTextTimestamp = 0L
+    private var savedImageTimestamp = 0L
     private var lastText: Pair<List<String>, Long>? = null
     private var imageSource: Pair<List<Uri>, Long>? = null
     private val readUris = mutableSetOf<Uri>()
     private var captureJob: Job? = null
-    private var readState = ClipboardReadState.READY
+    private var readState = ClipboardReadState.RESTORING
     private val snapshot: ClipboardSnapshot
         get() = ClipboardSnapshot(clips.sortedByDescending { it in pinned }, readState)
 
     init {
-        scope.launch(Dispatchers.IO) {
-            val cutoff = System.currentTimeMillis() - SHARE_GRACE_MS
-            cache.listFiles()?.filter { it != sessionDirectory && it.lastModified() < cutoff }
-                ?.forEach { it.deleteRecursively() }
+        scope.launch {
+            val records = withContext(Dispatchers.IO) { restoreHistory() }
+            records.forEach { (item, isPinned) ->
+                clips.add(item)
+                if (isPinned) pinned.add(item)
+            }
+            savedTextTimestamp = store.getLong("text_timestamp", 0L)
+            savedImageTimestamp = store.getLong("image_timestamp", 0L)
+            restoring = false
+            changeReadState(ClipboardReadState.READY)
+            if (captureAfterRestore) capture(retryImages = true)
         }
     }
 
     fun capture(retryImages: Boolean = false): ClipboardSnapshot {
+        if (restoring) {
+            captureAfterRestore = true
+            return snapshot
+        }
         pruneSharedFiles()
         val clip = try {
             clipboard.primaryClip
@@ -82,8 +99,13 @@ internal class ClipboardHistory(
         // The payload can contain text even when the clip-wide MIME type describes a URI.
         val texts = entries.mapNotNull { it.text?.toString()?.takeUnless(String::isBlank) }.distinct()
         val textIdentity = texts to timestamp
-        if (texts.isNotEmpty() && textIdentity != lastText) {
+        if (texts.isNotEmpty() && textIdentity != lastText &&
+            (timestamp == 0L || timestamp != savedTextTimestamp)
+        ) {
+            savedTextTimestamp = timestamp
             texts.asReversed().forEach { add(ClipboardContent.Text(it)) }
+            saveHistory()
+            onChanged(snapshot)
         }
         lastText = textIdentity
 
@@ -92,7 +114,7 @@ internal class ClipboardHistory(
         }.distinct()
         val mime = clip.description.filterMimeTypes("image/*")?.firstOrNull { '*' !in it }
         val identity = uris to timestamp
-        if (uris.isEmpty()) {
+        if (uris.isEmpty() || (timestamp != 0L && timestamp == savedImageTimestamp)) {
             resetImageSource()
         } else if (identity != imageSource) {
             captureJob?.cancel()
@@ -126,9 +148,15 @@ internal class ClipboardHistory(
                 } else {
                     if (imageSource == identity) readUris.add(uri)
                     add(image)
+                    saveHistory()
+                    onChanged(snapshot)
                 }
             }
             if (imageSource == identity) {
+                if (!failed) {
+                    savedImageTimestamp = identity.second
+                    saveHistory()
+                }
                 changeReadState(if (failed) ClipboardReadState.UNREADABLE_IMAGES else ClipboardReadState.READY)
             }
         }
@@ -145,28 +173,33 @@ internal class ClipboardHistory(
     fun togglePin(item: ClipboardContent) {
         if (item !in clips) return
         if (!pinned.remove(item)) pinned.add(item)
+        saveHistory()
         onChanged(snapshot)
     }
 
-    fun remove(item: ClipboardContent) {
-        if (!clips.remove(item)) return
+    fun remove(items: Set<ClipboardContent>) {
+        if (items.isEmpty()) return
+        val removed = clips.filter(items::contains)
+        removed.forEach(::discard)
+        saveHistory()
+        onChanged(snapshot)
+    }
+
+    private fun discard(item: ClipboardContent) {
+        clips.remove(item)
         pinned.remove(item)
         if (item is ClipboardContent.Image && item.file !in sharedUntil) item.file.delete()
-        onChanged(snapshot)
     }
 
     fun shareUri(image: ClipboardContent.Image): Uri {
         sharedUntil[image.file] = SystemClock.elapsedRealtime() + SHARE_GRACE_MS
-        sessionDirectory.setLastModified(System.currentTimeMillis())
+        image.file.setLastModified(System.currentTimeMillis())
         return FileProvider.getUriForFile(context, "${context.packageName}.clipboard", image.file)
     }
 
     fun close() {
         captureJob?.cancel()
-        clips.filterIsInstance<ClipboardContent.Image>()
-            .filter { it.file !in sharedUntil }
-            .forEach { it.file.delete() }
-        if (sharedUntil.isEmpty()) sessionDirectory.delete()
+        pruneSharedFiles()
         clips.clear()
         pinned.clear()
     }
@@ -175,12 +208,48 @@ internal class ClipboardHistory(
         if (clips.firstOrNull() == item) return
         clips.remove(item)
         clips.add(0, item)
-        if (clips.size > MAX_ITEMS) {
-            val evicted = clips.last { it !in pinned }
-            remove(evicted)
-        } else {
-            onChanged(snapshot)
+        if (clips.size > MAX_ITEMS) discard(clips.last { it !in pinned })
+    }
+
+    private fun saveHistory() {
+        val records = JSONArray()
+        clips.forEach { item ->
+            val record = JSONObject().put("pinned", item in pinned)
+            when (item) {
+                is ClipboardContent.Text -> record.put("text", item.value)
+                is ClipboardContent.Image -> record.put("file", item.file.name).put("mime", item.mimeType)
+            }
+            records.put(record)
         }
+        store.edit().putString("items", records.toString())
+            .putLong("text_timestamp", savedTextTimestamp)
+            .putLong("image_timestamp", savedImageTimestamp).apply()
+    }
+
+    private fun restoreHistory(): List<Pair<ClipboardContent, Boolean>> {
+        val records = try {
+            JSONArray(store.getString("items", "[]") ?: "[]")
+        } catch (_: JSONException) {
+            JSONArray()
+        }
+        val result = (0 until minOf(records.length(), MAX_ITEMS)).mapNotNull { index ->
+            val record = records.optJSONObject(index) ?: return@mapNotNull null
+            val item = if (record.has("text")) {
+                ClipboardContent.Text(record.optString("text"))
+            } else {
+                val name = record.optString("file")
+                val mime = record.optString("mime")
+                if (!name.startsWith("clip-") || '/' in name || !mime.startsWith("image/")) return@mapNotNull null
+                val file = File(imageDirectory, name)
+                val thumbnail = decodeThumbnail(file) ?: return@mapNotNull null
+                ClipboardContent.Image(file, mime, thumbnail)
+            }
+            item to record.optBoolean("pinned")
+        }
+        val retainedFiles = result.mapNotNull { (it.first as? ClipboardContent.Image)?.file }.toSet()
+        val cutoff = System.currentTimeMillis() - SHARE_GRACE_MS
+        imageDirectory.listFiles()?.filter { it !in retainedFiles && it.lastModified() < cutoff }?.forEach { it.delete() }
+        return result
     }
 
     private fun pruneSharedFiles() {
@@ -208,8 +277,8 @@ internal class ClipboardHistory(
                 val canSniff = providerMime == null || providerMime == "application/octet-stream" ||
                     providerMime == ClipDescription.MIMETYPE_TEXT_URILIST
                 if (imageMime == null && streamMime == null && !canSniff) return@withContext null
-                sessionDirectory.mkdirs()
-                val copy = File.createTempFile("clip-", ".tmp", sessionDirectory)
+                imageDirectory.mkdirs()
+                val copy = File.createTempFile("clip-", ".tmp", imageDirectory)
                 pendingFile = copy
                 val input = openImage(uri, streamMime ?: imageMime) ?: return@withContext null
                 input.use {
@@ -228,14 +297,10 @@ internal class ClipboardHistory(
                 }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(copy.absolutePath, bounds)
-                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
                 val mime = bounds.outMimeType ?: imageMime ?: streamMime ?: return@withContext null
                 val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: return@withContext null
-                val side = maxOf(bounds.outWidth, bounds.outHeight)
-                val sample = Integer.highestOneBit((side / 320).coerceAtLeast(1))
-                val thumbnail = BitmapFactory.decodeFile(copy.absolutePath,
-                    BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@withContext null
-                val imageFile = File(sessionDirectory, "${copy.nameWithoutExtension}.$extension")
+                val thumbnail = decodeThumbnail(copy, bounds) ?: return@withContext null
+                val imageFile = File(imageDirectory, "${copy.nameWithoutExtension}.$extension")
                 if (!copy.renameTo(imageFile)) return@withContext null
                 pendingFile = imageFile
                 ClipboardContent.Image(imageFile, mime, thumbnail)
@@ -251,6 +316,18 @@ internal class ClipboardHistory(
         } finally {
             if (!delivered) pendingFile?.delete()
         }
+    }
+
+    private fun decodeThumbnail(file: File, knownBounds: BitmapFactory.Options? = null): Bitmap? {
+        if (!file.isFile) return null
+        val bounds = knownBounds ?: BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            BitmapFactory.decodeFile(file.absolutePath, this)
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val side = maxOf(bounds.outWidth, bounds.outHeight)
+        val sample = Integer.highestOneBit((side / 320).coerceAtLeast(1))
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun openImage(uri: Uri, mime: String?): InputStream? {
