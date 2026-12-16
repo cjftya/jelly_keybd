@@ -208,7 +208,8 @@ class JellyInputMethodService : InputMethodService() {
                 shifted = false
                 updateKeyboard()
             }
-            KeyAction.PICKER, KeyAction.PUNCTUATION, KeyAction.PANEL_PAGE,
+            KeyAction.PUNCTUATION -> session.punctuation(connection, key.value)
+            KeyAction.PICKER, KeyAction.PANEL_PAGE,
             KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP,
             KeyAction.CLIPBOARD_SYSTEM_PASTE, KeyAction.CLIPBOARD_CANCEL_SELECTION,
             KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit

@@ -70,6 +70,38 @@ class InputSessionTest {
         assertEquals(listOf("commitText: "), edits)
     }
 
+    @Test fun punctuationAppendsEachSymbolThenWrapsAround() {
+        session.selection(editor, 3, 3, -1)
+        repeat(5) { session.punctuation(editor, ".,?!") }
+        session.selection(editor, 5, 5, -1)
+        session.selection(editor, 8, 8, -1)
+        session.punctuation(editor, ".,?!")
+
+        assertEquals(listOf("commitText:.", "commitText:,", "commitText:?", "commitText:!", "commitText:.", "commitText:,"), edits)
+    }
+
+    @Test fun punctuationStartsOverAfterCursorMovesOrAnotherKeyIsEntered() {
+        session.selection(editor, 3, 3, -1)
+        session.punctuation(editor, ".,?!")
+        session.selection(editor, 4, 4, -1)
+        session.selection(editor, 1, 1, -1)
+        session.punctuation(editor, ".,?!")
+        session.text(editor, "x")
+        session.punctuation(editor, ".,?!")
+        session.punctuation(editor, ".,-/")
+
+        assertEquals(listOf("commitText:.", "commitText:.", "commitText:x", "commitText:.", "commitText:."), edits)
+    }
+
+    @Test fun punctuationFinishesHangulAndDoesNotConsumeTheNextSpace() {
+        session.consonant(editor, "ㄱㅋㄲ", 650)
+        edits.clear()
+        session.punctuation(editor, ".,?!")
+        session.space(editor, finishCompositionFirst = true)
+
+        assertEquals(listOf("finishComposingText", "commitText:.", "commitText: "), edits)
+    }
+
     @Test fun newEditorDoesNotInheritThePreviousComposition() {
         session.consonant(editor, "ㄱㅋㄲ", 650)
         session.finish(editor)

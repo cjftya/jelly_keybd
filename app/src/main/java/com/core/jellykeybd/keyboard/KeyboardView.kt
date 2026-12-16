@@ -9,21 +9,16 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.PopupWindow
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -93,7 +88,6 @@ internal class KeyboardView(
     private val selectedClips = mutableSetOf<ClipboardContent>()
     private var clipboardPageSize = 6
     private var clipboardAvailable = false
-    private var keyPopup: PopupWindow? = null
     private var pressed = -1
     private val typingTouches = TypingTouches<Target>()
     private var typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
@@ -239,7 +233,6 @@ internal class KeyboardView(
     fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String, canUseClipboard: Boolean) {
         clipboardAvailable = canUseClipboard
         if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
-        keyPopup?.dismiss()
         rows = keyboardRows(mode, shifted, enterLabel)
         buildTargets()
         invalidate()
@@ -752,7 +745,8 @@ internal class KeyboardView(
         val target = targets.firstOrNull { it.bounds.contains(x, y) } ?: return false
         val key = target.key
         when (key.action) {
-            KeyAction.TEXT, KeyAction.CONSONANT, KeyAction.VOWEL, KeyAction.SPACE, KeyAction.DELETE -> Unit
+            KeyAction.TEXT, KeyAction.CONSONANT, KeyAction.VOWEL, KeyAction.SPACE,
+            KeyAction.DELETE, KeyAction.PUNCTUATION -> Unit
             else -> return false
         }
 
@@ -793,7 +787,6 @@ internal class KeyboardView(
         typingTouches.finish(id, accepted && !longPressConsumed)
         while (true) {
             val target = typingTouches.nextReleased() ?: break
-            keyPopup?.dismiss()
             // A preceding tap can consume one-shot Shift and redraw the same key in lowercase.
             val current = targets.firstOrNull { it.bounds == target.bounds && it.key.action == target.key.action }
             activate(current ?: target)
@@ -863,12 +856,7 @@ internal class KeyboardView(
             }
             else -> Unit
         }
-        if (target.key.action != KeyAction.PUNCTUATION) {
-            onKey(target.key)
-            return
-        }
-        val choices = target.key.value.map { it.toString() to { onKey(Key(it.toString())) } }
-        showPopup(target, choices, dp(48f))
+        onKey(target.key)
     }
 
     private fun toggleClipSelection(item: ClipboardContent) {
@@ -883,39 +871,6 @@ internal class KeyboardView(
         buildTargets()
         invalidate()
         return true
-    }
-
-    private fun showPopup(target: Target, choices: List<Pair<String, () -> Unit>>, preferredWidth: Float) {
-        if (!isAttachedToWindow) return
-        keyPopup?.dismiss()
-        val keyWidth = preferredWidth.roundToInt().coerceAtMost((panel.width() / choices.size).coerceAtLeast(1))
-        val popupWidth = keyWidth * choices.size
-        val popupHeight = dp(48f).roundToInt()
-        val buttons = LinearLayout(context)
-        val popup = PopupWindow(buttons, popupWidth, popupHeight, false)
-        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        popup.isOutsideTouchable = true
-        popup.elevation = dp(4f)
-        popup.setOnDismissListener {
-            if (keyPopup === popup) keyPopup = null
-        }
-        for ((label, action) in choices) {
-            val button = Button(context).apply {
-                text = label
-                minWidth = 0
-                minimumWidth = 0
-                setPadding(0, 0, 0, 0)
-                setOnClickListener {
-                    popup.dismiss()
-                    action()
-                }
-            }
-            buttons.addView(button, LinearLayout.LayoutParams(keyWidth, popupHeight))
-        }
-        val x = (target.bounds.right.roundToInt() - popupWidth).coerceAtLeast(panel.left)
-        val y = target.bounds.top.roundToInt() - height - popupHeight
-        keyPopup = popup
-        popup.showAsDropDown(this, x, y, Gravity.LEFT)
     }
 
     private fun haptic() {
@@ -948,7 +903,6 @@ internal class KeyboardView(
     }
 
     fun stopInput() {
-        keyPopup?.dismiss()
         clearTypingLongPress()
         typingTouches.clear()
         pressed = -1

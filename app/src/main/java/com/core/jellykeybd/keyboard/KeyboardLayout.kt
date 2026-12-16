@@ -55,7 +55,7 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
                 Key(vowel.toString(), KeyAction.VOWEL, alternate = (index + 1).toString())
             } + delete),
             KeyRow(consonants("456", "ㄱㅋㄲ", "ㄴㄹ", "ㄷㅌㄸ") + enter),
-            KeyRow(consonants("789", "ㅂㅍㅃ", "ㅅㅎㅆ", "ㅈㅊㅉ") + Key(".,?!", KeyAction.SYMBOL)),
+            KeyRow(consonants("789", "ㅂㅍㅃ", "ㅅㅎㅆ", "ㅈㅊㅉ") + punctuation),
             KeyRow(
                 listOf(numbers.copy(weight = .5f), language.copy(weight = .5f)) +
                     consonants("0", "ㅇㅁ") + space + apostrophe

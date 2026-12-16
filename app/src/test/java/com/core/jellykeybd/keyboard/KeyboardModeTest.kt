@@ -7,10 +7,14 @@ class KeyboardModeTest {
     @Test
     fun koreanNumbersLeadToThreeSymbolPagesAndBackToKorean() {
         val mode = KeyboardMode()
+        val koreanPunctuation = keyboardRows(mode, false, "↵")[2].keys.last()
+        assertEquals(KeyAction.PUNCTUATION, koreanPunctuation.action)
+        assertEquals(".,?!", koreanPunctuation.value)
         mode.select(KeyAction.NUMBER)
         val numbers = keyboardRows(mode, false, "↵")
         assertEquals("!@#", numbers.last().keys.first().label)
         assertEquals(".,-/", numbers[2].keys.last().value)
+        assertEquals(KeyAction.PUNCTUATION, numbers[2].keys.last().action)
 
         mode.select(KeyAction.SYMBOL)
         assertEquals(Board.SYMBOLS, mode.board)
@@ -21,6 +25,7 @@ class KeyboardModeTest {
             assertEquals("${index + 1}/3", rows.last().keys[2].label)
             assertEquals(KeyAction.DELETE, rows[0].keys.last().action)
             assertEquals(KeyAction.ENTER, rows[1].keys.last().action)
+            assertEquals(koreanPunctuation, rows[2].keys.last())
             mode.select(KeyAction.NEXT_SYMBOL_PAGE)
         }
         assertEquals(0, mode.symbolPage)

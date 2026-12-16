@@ -8,13 +8,17 @@ import com.core.jellykeybd.engine.CheonjiinEngine
 import com.core.jellykeybd.engine.CompositionUpdate
 
 internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::uptimeMillis) {
+    private data class PunctuationTap(val symbols: String, val index: Int, val cursor: Int)
+
     private val engine = CheonjiinEngine()
+    private var lastPunctuation: PunctuationTap? = null
     private var selectionStart = -1
     private var selectionEnd = -1
     private var pendingCursor = -1
 
     fun start(info: EditorInfo?) {
         engine.reset()
+        lastPunctuation = null
         selectionStart = info?.initialSelStart ?: -1
         selectionEnd = info?.initialSelEnd ?: -1
         pendingCursor = -1
@@ -24,22 +28,32 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         if (engine.composing.isNotEmpty() && (start != end || (end != composingEnd && end != pendingCursor))) {
             finish(connection)
         }
+        lastPunctuation?.let { tap ->
+            when {
+                start != end -> lastPunctuation = null
+                tap.cursor < 0 -> lastPunctuation = tap.copy(cursor = end)
+                end != selectionStart && (end < selectionStart || end > tap.cursor) -> lastPunctuation = null
+            }
+        }
         selectionStart = start
         selectionEnd = end
         if (end == pendingCursor) pendingCursor = -1
     }
 
     fun consonant(connection: InputConnection, group: String, interval: Long) {
+        lastPunctuation = null
         val previous = engine.composing.length
         apply(connection, engine.consonant(group, uptimeMillis(), interval), previous)
     }
 
     fun vowel(connection: InputConnection, stroke: Char) {
+        lastPunctuation = null
         val previous = engine.composing.length
         apply(connection, engine.vowel(stroke), previous)
     }
 
     fun delete(connection: InputConnection) {
+        lastPunctuation = null
         val previous = engine.composing.length
         val update = engine.backspace()
         when {
@@ -55,6 +69,22 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
             finish(connection)
         } else {
             text(connection, " ")
+        }
+    }
+
+    fun punctuation(connection: InputConnection, symbols: String) {
+        if (symbols.isEmpty()) return
+        val previous = lastPunctuation
+        val index = if (previous?.symbols == symbols) (previous.index + 1) % symbols.length else 0
+        val cursor = when {
+            previous != null -> previous.cursor
+            pendingCursor >= 0 -> pendingCursor
+            else -> minOf(selectionStart, selectionEnd)
+        }
+        finish(connection)
+        val symbol = symbols[index].toString()
+        if (connection.commitText(symbol, 1)) {
+            lastPunctuation = PunctuationTap(symbols, index, if (cursor < 0) -1 else cursor + symbol.length)
         }
     }
 
@@ -78,6 +108,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     fun finish(connection: InputConnection?) {
         if (engine.composing.isNotEmpty()) connection?.finishComposingText()
         engine.reset()
+        lastPunctuation = null
         pendingCursor = -1
     }
 
