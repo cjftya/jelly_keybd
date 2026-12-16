@@ -89,6 +89,7 @@ internal class KeyboardView(
     private var panelPage = 0
     private var clipboardSnapshot = ClipboardSnapshot()
     private val clips get() = clipboardSnapshot.items
+    private var selectingClips = false
     private val selectedClips = mutableSetOf<ClipboardContent>()
     private var clipboardPageSize = 6
     private var clipboardAvailable = false
@@ -108,8 +109,9 @@ internal class KeyboardView(
             val key = target.key
             val alternate = key.alternate
             if (target.clip != null) {
-                consumedPress = true
                 haptic()
+                stopInput()
+                selectClip(target.clip)
             } else if (alternate != null) {
                 consumedPress = true
                 onKey(Key(alternate))
@@ -170,6 +172,7 @@ internal class KeyboardView(
                     KeyAction.SPACE -> "공백"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
+                    KeyAction.CYCLE_PUNCTUATION -> "연속 탭으로 구두점 바꾸기, ${target.key.label}"
                     KeyAction.PANEL_PAGE -> if (target.key.value == "-1") "이전 페이지" else "다음 페이지"
                     KeyAction.CLOSE_PANEL -> "키보드로 돌아가기"
                     KeyAction.RETURN_TO_LETTERS -> "문자 키보드로 돌아가기"
@@ -204,7 +207,7 @@ internal class KeyboardView(
             if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK) {
                 val target = targets.getOrNull(id) ?: return false
                 if (target.clip != null) {
-                    toggleClipSelection(target.clip)
+                    selectClip(target.clip)
                 } else {
                     val alternate = target.key.alternate ?: return false
                     onKey(Key(alternate))
@@ -242,6 +245,7 @@ internal class KeyboardView(
     fun closePanel() {
         if (activePanel == null) return
         activePanel = null
+        selectingClips = false
         selectedClips.clear()
         clipboardSnapshot = ClipboardSnapshot()
         stopInput()
@@ -253,6 +257,7 @@ internal class KeyboardView(
         if (clipboardSnapshot != snapshot) {
             clipboardSnapshot = snapshot
             selectedClips.retainAll(snapshot.items.toSet())
+            if (clips.isEmpty()) selectingClips = false
             stopInput()
             buildTargets()
         }
@@ -266,6 +271,7 @@ internal class KeyboardView(
             return
         }
         if (panel == KeyboardPanel.CLIPBOARD && !clipboardAvailable) return
+        selectingClips = false
         selectedClips.clear()
         clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
@@ -428,8 +434,7 @@ internal class KeyboardView(
             return
         }
 
-        val selectionHeight = if (selectedClips.isEmpty()) 0f else footerHeight
-        val side = minOf(toolbar.width() / 3f, (bottom - top - footerHeight - selectionHeight) / 2f, dp(128f))
+        val side = minOf(toolbar.width() / 3f, (bottom - top - 2 * footerHeight) / 2f, dp(128f))
         if (side <= 0f) return
         val columns = (toolbar.width() / side + .001f).toInt().coerceIn(3, 5)
         clipboardPageSize = columns * 2
@@ -463,18 +468,25 @@ internal class KeyboardView(
             targets.add(Target(bounds, Key(description, KeyAction.PASTE_CLIP), item, preview))
         }
         if (pages > 1) {
+            val navigationBottom = if (selectingClips) bottom - footerHeight else bottom
             addRows(listOf(KeyRow(panelNavigation(panelPage, pages), sideInset = 1f)),
-                bottom - footerHeight - selectionHeight, footerHeight)
+                navigationBottom - footerHeight, footerHeight)
         }
-        if (selectedClips.isNotEmpty()) {
+        if (selectingClips) {
             val actions = buildList {
                 add(Key("취소", KeyAction.CLIPBOARD_CANCEL_SELECTION))
+                val selectAllLabel = if (selectedClips.size == clips.size) "전체 해제" else "전체 선택"
+                add(Key(selectAllLabel, KeyAction.CLIPBOARD_TOGGLE_SELECT_ALL))
                 selectedClips.singleOrNull()?.let {
                     add(Key(if (isPinned(it)) "고정 해제" else "고정", KeyAction.CLIPBOARD_PIN_SELECTION))
                 }
-                add(Key("${selectedClips.size}개 삭제", KeyAction.CLIPBOARD_DELETE_SELECTION))
+                if (selectedClips.isEmpty()) {
+                    add(Key("0개 선택", KeyAction.PANEL_STATUS))
+                } else {
+                    add(Key("${selectedClips.size}개 삭제", KeyAction.CLIPBOARD_DELETE_SELECTION))
+                }
             }
-            addRows(listOf(KeyRow(actions)), bottom - selectionHeight, selectionHeight)
+            addRows(listOf(KeyRow(actions)), bottom - footerHeight, footerHeight)
         } else if (clipboardSnapshot.state == ClipboardReadState.UNREADABLE_IMAGES && pages == 1) {
             addRows(listOf(KeyRow(listOf(Key("시스템 붙여넣기", KeyAction.CLIPBOARD_SYSTEM_PASTE)))),
                 bottom - footerHeight, footerHeight)
@@ -692,8 +704,7 @@ internal class KeyboardView(
                 } else if (target != null) {
                     val wasLongPress = consumedPress
                     stopInput()
-                    if (wasLongPress && target.clip != null) toggleClipSelection(target.clip)
-                    else if (!wasLongPress) activate(target)
+                    if (!wasLongPress) activate(target)
                     return true
                 }
                 stopInput()
@@ -731,7 +742,13 @@ internal class KeyboardView(
             KeyAction.PANEL_STATUS -> return
             KeyAction.PASTE_CLIP -> {
                 val item = target.clip ?: return
-                if (selectedClips.isEmpty()) onPasteClip(item) else toggleClipSelection(item)
+                if (selectingClips) {
+                    if (!selectedClips.add(item)) selectedClips.remove(item)
+                    buildTargets()
+                    invalidate()
+                } else {
+                    onPasteClip(item)
+                }
                 return
             }
             KeyAction.CLIPBOARD_SYSTEM_PASTE -> {
@@ -740,6 +757,12 @@ internal class KeyboardView(
             }
             KeyAction.CLIPBOARD_CANCEL_SELECTION -> {
                 clearClipSelection()
+                return
+            }
+            KeyAction.CLIPBOARD_TOGGLE_SELECT_ALL -> {
+                if (selectedClips.size == clips.size) selectedClips.clear() else selectedClips.addAll(clips)
+                buildTargets()
+                invalidate()
                 return
             }
             KeyAction.CLIPBOARD_DELETE_SELECTION -> {
@@ -767,14 +790,16 @@ internal class KeyboardView(
         showPopup(target, choices, dp(48f))
     }
 
-    private fun toggleClipSelection(item: ClipboardContent) {
-        if (!selectedClips.add(item)) selectedClips.remove(item)
+    private fun selectClip(item: ClipboardContent) {
+        selectingClips = true
+        selectedClips.add(item)
         buildTargets()
         invalidate()
     }
 
     fun clearClipSelection(): Boolean {
-        if (selectedClips.isEmpty()) return false
+        if (!selectingClips) return false
+        selectingClips = false
         selectedClips.clear()
         buildTargets()
         invalidate()

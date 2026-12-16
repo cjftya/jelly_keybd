@@ -18,7 +18,8 @@ class InputSessionTest {
         }
     } as InputConnection
 
-    private val session = InputSession { 100L }
+    private var now = 100L
+    private val session = InputSession { now }
 
     @Test fun replacesOldCompositionWhenFinalMoves() {
         session.consonant(editor, "ㄱㅋㄲ", 650)
@@ -68,6 +69,46 @@ class InputSessionTest {
 
         session.space(editor, finishCompositionFirst = false)
         assertEquals(listOf("commitText: "), edits)
+    }
+
+    @Test fun quickPunctuationCyclesInPlaceAndWraps() {
+        repeat(5) {
+            session.punctuation(editor, ".,?!", 650)
+            now += 100
+        }
+        assertEquals(listOf(".", ",", "?", "!", ".").map { "setComposingText:$it" }, edits)
+    }
+
+    @Test fun punctuationAfterTheTapIntervalStartsAnotherCharacter() {
+        session.punctuation(editor, ".,?!", 650)
+        now += 651
+        edits.clear()
+
+        session.punctuation(editor, ".,?!", 650)
+
+        assertEquals(listOf("commitText:.", "setComposingText:."), edits)
+    }
+
+    @Test fun punctuationCommitsHangulAndSpaceCommitsPunctuation() {
+        session.consonant(editor, "ㄱㅋㄲ", 650)
+        edits.clear()
+
+        session.punctuation(editor, ".,?!", 650)
+        session.space(editor, finishCompositionFirst = true)
+
+        assertEquals(listOf("commitText:ㄱ", "setComposingText:.", "finishComposingText", "commitText: "), edits)
+    }
+
+    @Test fun movingTheCursorEndsPunctuationCycling() {
+        session.selection(editor, 4, 4, -1)
+        session.punctuation(editor, ".,?!", 650)
+        session.selection(editor, 5, 5, 5)
+        edits.clear()
+
+        session.selection(editor, 2, 2, -1)
+        session.punctuation(editor, ".,?!", 650)
+
+        assertEquals(listOf("finishComposingText", "setComposingText:."), edits)
     }
 
     @Test fun newEditorDoesNotInheritThePreviousComposition() {
