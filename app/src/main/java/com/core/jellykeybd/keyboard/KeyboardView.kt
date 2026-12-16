@@ -183,7 +183,7 @@ internal class KeyboardView(
                     KeyAction.PASTE_CLIP -> target.key.label + if (target.clip?.let(isPinned) == true) ", 고정됨" else ""
                     KeyAction.DELETE -> "삭제"
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
-                    KeyAction.SHIFT -> "대문자 전환"
+                    KeyAction.SHIFT -> "Shift"
                     KeyAction.SPACE -> "공백"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
@@ -606,8 +606,8 @@ internal class KeyboardView(
         }
         targets.forEachIndexed { index, target ->
             val action = target.key.action
-            val primary = action == KeyAction.TEXT || action == KeyAction.CONSONANT ||
-                action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
+            val primary = action == KeyAction.TEXT || action == KeyAction.HANGUL_JAMO ||
+                action == KeyAction.CONSONANT || action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             paint.color = when {
                 index == pressed || typingTouches.isHeld(target) -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
                 primary -> keyColor
@@ -957,7 +957,7 @@ internal class KeyboardView(
         val target = targets.firstOrNull { it.bounds.contains(x, y) } ?: return false
         val key = target.key
         when (key.action) {
-            KeyAction.TEXT, KeyAction.CONSONANT, KeyAction.VOWEL, KeyAction.SPACE,
+            KeyAction.TEXT, KeyAction.HANGUL_JAMO, KeyAction.CONSONANT, KeyAction.VOWEL, KeyAction.SPACE,
             KeyAction.DELETE, KeyAction.PUNCTUATION -> Unit
             else -> return false
         }

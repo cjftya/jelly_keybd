@@ -18,6 +18,7 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import com.core.jellykeybd.data.KeyboardPreferences
+import com.core.jellykeybd.data.KoreanLayout
 import com.core.jellykeybd.data.PreferencesRepository
 import com.core.jellykeybd.keyboard.Board
 import com.core.jellykeybd.keyboard.Key
@@ -58,8 +59,21 @@ class JellyInputMethodService : InputMethodService() {
         repository = PreferencesRepository(this)
         scope.launch {
             repository.values.collect {
+                val layoutChanged = preferences.koreanLayout != it.koreanLayout
                 preferences = it
                 keyboard?.setPreferences(it)
+                if (layoutChanged) {
+                    if (mode.board.isKorean) {
+                        keyboard?.stopInput()
+                        session.finish(currentInputConnection)
+                        shifted = false
+                    }
+                    mode.setKoreanBoard(when (it.koreanLayout) {
+                        KoreanLayout.CHEONJIIN -> Board.KOREAN
+                        KoreanLayout.QWERTY -> Board.KOREAN_QWERTY
+                    })
+                    updateKeyboard()
+                }
             }
         }
     }
@@ -191,8 +205,9 @@ class JellyInputMethodService : InputMethodService() {
         }
         val connection = currentInputConnection ?: return
         when (key.action) {
-            KeyAction.TEXT -> {
-                session.text(connection, key.value)
+            KeyAction.TEXT, KeyAction.HANGUL_JAMO -> {
+                if (key.action == KeyAction.HANGUL_JAMO) session.jamo(connection, key.value.single())
+                else session.text(connection, key.value)
                 if (shifted) {
                     shifted = false
                     updateKeyboard()
@@ -211,7 +226,9 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.NEXT_SYMBOL_PAGE -> {
                 session.finish(connection)
                 mode.select(key.action)
-                if (key.action == KeyAction.LANGUAGE) preferredLanguage = mode.alphabet
+                if (key.action == KeyAction.LANGUAGE) {
+                    preferredLanguage = if (mode.alphabet.isKorean) Board.KOREAN else Board.ENGLISH
+                }
                 shifted = false
                 updateKeyboard()
             }

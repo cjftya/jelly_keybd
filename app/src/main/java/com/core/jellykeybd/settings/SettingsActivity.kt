@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.core.jellykeybd.BuildConfig
 import com.core.jellykeybd.data.KeyboardPreferences
 import com.core.jellykeybd.data.KeyboardTheme
+import com.core.jellykeybd.data.KoreanLayout
 import com.core.jellykeybd.data.PreferencesRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -83,6 +84,16 @@ class SettingsActivity : ComponentActivity() {
                             Text("사용할 키보드 선택")
                         }
                         OutlinedTextField(sample, { sample = it }, Modifier.fillMaxWidth(), label = { Text("입력 테스트") })
+                        Text("한글 자판", style = MaterialTheme.typography.titleMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            KoreanLayout.entries.forEach { layout ->
+                                FilterChip(
+                                    selected = preferences.koreanLayout == layout,
+                                    onClick = { scope.launch { repository.koreanLayout(layout) } },
+                                    label = { Text(layout.label) }
+                                )
+                            }
+                        }
                         Text("테마", style = MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             KeyboardTheme.entries.forEach { theme ->

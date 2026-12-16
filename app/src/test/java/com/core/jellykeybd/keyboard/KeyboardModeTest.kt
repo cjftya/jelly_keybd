@@ -53,4 +53,31 @@ class KeyboardModeTest {
         mode.select(KeyAction.RETURN_TO_LETTERS)
         assertEquals(Board.ENGLISH, mode.board)
     }
+
+    @Test
+    fun koreanQwertyUsesTheSelectedLayoutAfterLanguageAndSymbolSwitches() {
+        val mode = KeyboardMode()
+        mode.setKoreanBoard(Board.KOREAN_QWERTY)
+        mode.reset(Board.KOREAN, Board.KOREAN)
+        val rows = keyboardRows(mode, false, "↵")
+        assertEquals("1234567890", rows[0].keys.joinToString("") { it.label })
+        assertEquals("ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔ", rows[1].keys.joinToString("") { it.label })
+        assertEquals("ㅁㄴㅇㄹㅎㅗㅓㅏㅣ", rows[2].keys.joinToString("") { it.label })
+        assertEquals("ㅋㅌㅊㅍㅠㅜㅡ", rows[3].keys.drop(1).dropLast(1).joinToString("") { it.label })
+        assertEquals(listOf("!#1", "한/영", "'", "⎵", ".", "↵"), rows.last().keys.map { it.label })
+        assertEquals("ㅃㅉㄸㄲㅆㅛㅕㅑㅒㅖ", keyboardRows(mode, true, "↵")[1].keys.joinToString("") { it.label })
+
+        mode.select(KeyAction.LANGUAGE)
+        assertEquals(Board.ENGLISH, mode.board)
+        mode.select(KeyAction.LANGUAGE)
+        assertEquals(Board.KOREAN_QWERTY, mode.board)
+        mode.select(KeyAction.SYMBOL)
+        assertEquals(Board.QWERTY_SYMBOLS, mode.board)
+        assertEquals("가", keyboardRows(mode, false, "↵").last().keys.first().label)
+        mode.select(KeyAction.RETURN_TO_LETTERS)
+        assertEquals(Board.KOREAN_QWERTY, mode.board)
+
+        mode.setKoreanBoard(Board.KOREAN)
+        assertEquals(Board.KOREAN, mode.board)
+    }
 }
