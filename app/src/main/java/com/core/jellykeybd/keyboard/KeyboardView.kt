@@ -34,12 +34,14 @@ import com.core.jellykeybd.geometry.Placement
 import com.core.jellykeybd.geometry.SavedPlacement
 import com.core.jellykeybd.geometry.displayProfile
 import com.core.jellykeybd.ime.ClipboardContent
+import com.core.jellykeybd.ime.ClipboardReadState
+import com.core.jellykeybd.ime.ClipboardSnapshot
 import kotlin.math.roundToInt
 
 internal class KeyboardView(
     context: Context,
     private val onKey: (Key) -> Unit,
-    private val clipboardItems: () -> List<ClipboardContent>,
+    private val readClipboard: () -> ClipboardSnapshot,
     private val onPasteClip: (ClipboardContent) -> Unit,
     private val isPinned: (ClipboardContent) -> Boolean,
     private val onPinClip: (ClipboardContent) -> Unit,
@@ -84,7 +86,8 @@ internal class KeyboardView(
     private var rows = keyboardRows(KeyboardMode(), false, "↵")
     private var activePanel: KeyboardPanel? = null
     private var panelPage = 0
-    private var clips = emptyList<ClipboardContent>()
+    private var clipboardSnapshot = ClipboardSnapshot()
+    private val clips get() = clipboardSnapshot.items
     private var clipboardPageSize = 6
     private var clipboardAvailable = false
     private var keyPopup: PopupWindow? = null
@@ -236,15 +239,15 @@ internal class KeyboardView(
     fun closePanel() {
         if (activePanel == null) return
         activePanel = null
-        clips = emptyList()
+        clipboardSnapshot = ClipboardSnapshot()
         stopInput()
         buildTargets()
     }
 
-    fun updateClipboard(items: List<ClipboardContent>) {
+    fun updateClipboard(snapshot: ClipboardSnapshot) {
         if (activePanel != KeyboardPanel.CLIPBOARD) return
-        if (clips != items) {
-            clips = items
+        if (clipboardSnapshot != snapshot) {
+            clipboardSnapshot = snapshot
             stopInput()
             buildTargets()
         }
@@ -258,7 +261,7 @@ internal class KeyboardView(
             return
         }
         if (panel == KeyboardPanel.CLIPBOARD && !clipboardAvailable) return
-        clips = if (panel == KeyboardPanel.CLIPBOARD) clipboardItems() else emptyList()
+        clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
         activePanel = panel
         stopInput()
@@ -404,8 +407,13 @@ internal class KeyboardView(
         val bottom = panel.bottom - dp(4f)
         if (clips.isEmpty()) {
             panelPage = 0
+            val message = when (clipboardSnapshot.state) {
+                ClipboardReadState.READY -> "텍스트나 이미지를 복사하면 여기에 표시돼요"
+                ClipboardReadState.LOADING_IMAGES -> "복사한 이미지를 불러오는 중이에요"
+                ClipboardReadState.UNREADABLE_IMAGES -> "복사한 항목을 읽을 수 없어요. 다시 복사해 보세요"
+            }
             targets.add(Target(RectF(toolbar.left, top, toolbar.right, bottom),
-                Key("복사한 항목이 없어요", KeyAction.PANEL_STATUS)))
+                Key(message, KeyAction.PANEL_STATUS)))
             return
         }
 

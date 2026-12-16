@@ -69,7 +69,7 @@ class JellyInputMethodService : InputMethodService() {
         return KeyboardView(
             this,
             ::handleKey,
-            clipboardHistory::capture,
+            { clipboardHistory.capture(retryImages = true) },
             ::pasteClip,
             clipboardHistory::isPinned,
             clipboardHistory::togglePin,
@@ -103,6 +103,11 @@ class JellyInputMethodService : InputMethodService() {
             shifted = false
         }
         updateKeyboard()
+    }
+
+    override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(attribute, restarting)
+        if (clipboardAllowed(attribute)) clipboardHistory.capture()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
