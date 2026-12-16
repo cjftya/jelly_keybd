@@ -6,8 +6,8 @@ internal enum class Board(val symbolPages: Int = 0) {
 
 internal enum class KeyAction {
     TEXT, VOWEL, CONSONANT, DELETE, ENTER, LANGUAGE, NUMBER, SYMBOL, SHIFT, SPACE, PICKER,
-    RETURN_TO_LETTERS, NEXT_SYMBOL_PAGE, PUNCTUATION, PASTE_CLIP, PANEL_PAGE, PANEL_STATUS, CLOSE_PANEL,
-    CLIPBOARD_SYSTEM_PASTE, CLIPBOARD_CANCEL_SELECTION, CLIPBOARD_DELETE_SELECTION, CLIPBOARD_PIN_SELECTION
+    RETURN_TO_LETTERS, NEXT_SYMBOL_PAGE, PUNCTUATION, CYCLE_PUNCTUATION, PASTE_CLIP, PANEL_PAGE, PANEL_STATUS, CLOSE_PANEL,
+    CLIPBOARD_SYSTEM_PASTE, CLIPBOARD_CANCEL_SELECTION, CLIPBOARD_TOGGLE_SELECT_ALL, CLIPBOARD_DELETE_SELECTION, CLIPBOARD_PIN_SELECTION
 }
 
 internal data class Key(
@@ -55,7 +55,7 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
                 Key(vowel.toString(), KeyAction.VOWEL, alternate = (index + 1).toString())
             } + delete),
             KeyRow(consonants("456", "ㄱㅋㄲ", "ㄴㄹ", "ㄷㅌㄸ") + enter),
-            KeyRow(consonants("789", "ㅂㅍㅃ", "ㅅㅎㅆ", "ㅈㅊㅉ") + Key(".,?!", KeyAction.SYMBOL)),
+            KeyRow(consonants("789", "ㅂㅍㅃ", "ㅅㅎㅆ", "ㅈㅊㅉ") + punctuation.copy(action = KeyAction.CYCLE_PUNCTUATION)),
             KeyRow(
                 listOf(numbers.copy(weight = .5f), language.copy(weight = .5f)) +
                     consonants("0", "ㅇㅁ") + space + apostrophe

@@ -9,16 +9,32 @@ class CheonjiinEngine {
     private var finalFirst: Char? = null
     private var finalSecond: Char? = null
     private var pendingInitial: Char? = null
+    private var punctuation: Char? = null
     private var lastGroup = ""
     private var lastTap = 0L
 
     val composing: String
         get() {
+            punctuation?.let { return it.toString() }
             val vowel = vowels[vowelKeys] ?: return "${initial ?: ""}$vowelKeys"
             val first = initial ?: return vowel.toString()
             val tail = finalSecond?.let { clusters.getValue("${finalFirst}$it") } ?: finalFirst
             return HangulComposer.compose(first, vowel, tail) + (pendingInitial?.toString() ?: "")
         }
+
+    val isComposingHangul: Boolean
+        get() = punctuation == null && composing.isNotEmpty()
+
+    fun punctuation(group: String, time: Long, interval: Long): CompositionUpdate {
+        val current = punctuation
+        val repeat = current != null && group == lastGroup && time - lastTap in 0..interval
+        val committed = if (repeat) "" else composing
+        if (!repeat) reset()
+        punctuation = if (repeat) next(group, checkNotNull(current)) else group.first()
+        lastGroup = group
+        lastTap = time
+        return CompositionUpdate(committed, composing)
+    }
 
     fun consonant(group: String, time: Long, interval: Long): CompositionUpdate {
         require(group.isNotEmpty())
@@ -26,6 +42,11 @@ class CheonjiinEngine {
         val repeat = lastGroup == group && time - lastTap in 0..interval
         var committed = ""
         when {
+            punctuation != null -> {
+                committed = composing
+                reset()
+                initial = group.first()
+            }
             initial == null && vowelKeys.isEmpty() -> initial = group.first()
             vowelKeys.isEmpty() && repeat -> initial = next(group, initial!!)
             vowel == null || initial == null -> {
@@ -107,7 +128,7 @@ class CheonjiinEngine {
                 initial = carried
                 vowelKeys = stroke.toString()
             }
-            combined in prefixes -> vowelKeys = combined
+            punctuation == null && combined in prefixes -> vowelKeys = combined
             else -> {
                 committed = composing
                 reset()
@@ -121,6 +142,7 @@ class CheonjiinEngine {
         if (composing.isEmpty()) return null
         lastGroup = ""
         when {
+            punctuation != null -> punctuation = null
             pendingInitial != null -> pendingInitial = null
             finalSecond != null -> finalSecond = null
             finalFirst != null -> finalFirst = null
@@ -136,6 +158,7 @@ class CheonjiinEngine {
         finalFirst = null
         finalSecond = null
         pendingInitial = null
+        punctuation = null
         lastGroup = ""
         lastTap = 0
     }

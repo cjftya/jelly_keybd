@@ -5,6 +5,15 @@ import org.junit.Test
 
 class KeyboardModeTest {
     @Test
+    fun koreanPunctuationKeyCyclesThePrintedCharacters() {
+        val rows = keyboardRows(KeyboardMode(), false, "↵")
+        val key = rows[2].keys.last()
+        assertEquals("ㅈㅊ", rows[2].keys[2].label)
+        assertEquals(KeyAction.CYCLE_PUNCTUATION, key.action)
+        assertEquals(".,?!", key.value)
+    }
+
+    @Test
     fun koreanNumbersLeadToThreeSymbolPagesAndBackToKorean() {
         val mode = KeyboardMode()
         mode.select(KeyAction.NUMBER)

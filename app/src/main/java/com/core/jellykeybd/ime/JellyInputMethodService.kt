@@ -193,6 +193,8 @@ class JellyInputMethodService : InputMethodService() {
             }
             KeyAction.VOWEL -> session.vowel(connection, key.value.single())
             KeyAction.CONSONANT -> session.consonant(connection, key.value, preferences.tapInterval.toLong())
+            KeyAction.CYCLE_PUNCTUATION ->
+                session.punctuation(connection, key.value, preferences.tapInterval.toLong())
             KeyAction.DELETE -> session.delete(connection)
             KeyAction.ENTER -> session.enter(connection, info)
             KeyAction.SPACE -> session.space(connection, finishCompositionFirst = mode.board == Board.KOREAN)
@@ -211,7 +213,8 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.PICKER, KeyAction.PUNCTUATION, KeyAction.PANEL_PAGE,
             KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP,
             KeyAction.CLIPBOARD_SYSTEM_PASTE, KeyAction.CLIPBOARD_CANCEL_SELECTION,
-            KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
+            KeyAction.CLIPBOARD_TOGGLE_SELECT_ALL, KeyAction.CLIPBOARD_DELETE_SELECTION,
+            KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
         }
     }
 

@@ -39,6 +39,11 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         apply(connection, engine.vowel(stroke), previous)
     }
 
+    fun punctuation(connection: InputConnection, group: String, interval: Long) {
+        val previous = engine.composing.length
+        apply(connection, engine.punctuation(group, uptimeMillis(), interval), previous)
+    }
+
     fun delete(connection: InputConnection) {
         val previous = engine.composing.length
         val update = engine.backspace()
@@ -51,7 +56,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     }
 
     fun space(connection: InputConnection, finishCompositionFirst: Boolean) {
-        if (finishCompositionFirst && engine.composing.isNotEmpty()) {
+        if (finishCompositionFirst && engine.isComposingHangul) {
             finish(connection)
         } else {
             text(connection, " ")
