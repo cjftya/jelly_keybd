@@ -212,7 +212,8 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.PICKER, KeyAction.PANEL_PAGE,
             KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP,
             KeyAction.CLIPBOARD_SYSTEM_PASTE, KeyAction.CLIPBOARD_CANCEL_SELECTION,
-            KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
+            KeyAction.CLIPBOARD_SELECT_ALL, KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_CANCEL_DELETE,
+            KeyAction.CLIPBOARD_CONFIRM_DELETE, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
         }
     }
 
