@@ -2,7 +2,11 @@
 
 Jelly Keyboard는 폴더블과 태블릿에서 크기와 위치를 조절할 수 있는 Android 시스템 키보드예요. 한글은 천지인과 두벌식 쿼티를 지원해요. Android 7.0(API 24) 이상을 지원해요.
 
-[Jelly Keyboard 1.0.14 APK 다운로드](https://github.com/cjftya/jelly_keybd/releases/download/v1.0.14/JellyKeyboard-debug.apk)
+[Jelly Keyboard 1.0.15 APK 다운로드](https://github.com/cjftya/jelly_keybd/releases/download/v1.0.15/JellyKeyboard-debug.apk)
+
+## 1.0.15에서 달라진 점
+
+- 영문 자판에서 Shift를 한 번 누르면 다음 영문자만 대문자로 입력돼요. 빠르게 두 번 누르면 대문자가 고정되고 Shift 키가 `⇪`로 바뀌어요. 고정 상태에서 Shift를 다시 누르면 소문자로 돌아와요.
 
 ## 1.0.14에서 달라진 점
 
