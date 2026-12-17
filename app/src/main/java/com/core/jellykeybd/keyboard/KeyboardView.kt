@@ -97,6 +97,12 @@ internal class KeyboardView(
     private val scratch = RectF()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val glyph = Path()
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.8f
+    }
     private val imageMask = Path()
     private val imageSource = Rect()
     private var backdrop = emptyList<Target>()
@@ -664,34 +670,51 @@ internal class KeyboardView(
             // Keep the tint briefly, then ease it out independently of the key shape.
             val amount = if (held) 1f else 1f - fadeProgress * fadeProgress * (3f - 2f * fadeProgress)
             val baseColor = when {
+                action == KeyAction.ENTER -> ColorUtils.blendARGB(utility, accent, if (dark) .32f else .19f)
                 activeShift -> colors.active
                 primary -> keyColor
                 else -> utility
             }
             val background = if (amount > 0f) ColorUtils.blendARGB(baseColor, colors.active, amount) else baseColor
             val compression = if (held) 1f else (1f - elapsed / KEY_RETURN_MS.toFloat()).coerceIn(0f, 1f)
-            val scale = if (animatePress) 1f - .045f * compression else 1f
-            val save = if (scale < 1f) {
-                canvas.save().also { canvas.scale(scale, scale, target.bounds.centerX(), target.bounds.centerY()) }
+            // Ease past rest once, limiting the overshoot on wide space bars.
+            val rebound = compression * compression * (3f * compression - 2f)
+            val scale = if (animatePress) 1f - .045f * rebound else 1f
+            val scaleX = if (scale > 1f) minOf(scale, 1f + dp(1.5f) / target.bounds.width()) else scale
+            val save = if (scale != 1f) {
+                canvas.save().also { canvas.scale(scaleX, scale, target.bounds.centerX(), target.bounds.centerY()) }
             } else {
                 -1
             }
             scratch.set(target.bounds)
             scratch.inset(dp(2f), dp(2f))
             if (action != KeyAction.PANEL_STATUS) {
+                val radius = minOf(dp(11f), scratch.width() * .34f, scratch.height() * .34f)
+                val depth = dp(.9f) * (1f - compression)
+                if (depth > 0f) {
+                    paint.color = if (dark) 0x66000000 else 0x30212B43
+                    scratch.offset(0f, depth)
+                    canvas.drawRoundRect(scratch, radius, radius, paint)
+                    scratch.offset(0f, -depth)
+                }
                 paint.color = background
-                canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+                canvas.drawRoundRect(scratch, radius, radius, paint)
                 if (amount > 0f) {
                     paint.color = ColorUtils.blendARGB(background, accent, amount * .38f)
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = dp(1f)
-                    canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+                    canvas.drawRoundRect(scratch, radius, radius, paint)
                     paint.style = Paint.Style.FILL
                 }
             }
             val size = if (primary) dp(21f) else dp(16f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
-            label(canvas, target.key.label, target.bounds, if (activeShift) accent else text, textSize)
+            if (action == KeyAction.SHIFT || action == KeyAction.DELETE ||
+                (action == KeyAction.ENTER && target.key.label == "↵")) {
+                drawKeyIcon(canvas, action, target.bounds, if (activeShift) accent else text)
+            } else {
+                label(canvas, target.key.label, target.bounds, text, textSize)
+            }
             target.key.alternate?.let { alternate ->
                 paint.color = colors.secondaryText
                 paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)
@@ -701,6 +724,58 @@ internal class KeyboardView(
             if (save >= 0) canvas.restoreToCount(save)
         }
         if (releasedKeys.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    private fun drawKeyIcon(canvas: Canvas, action: KeyAction, bounds: RectF, color: Int) {
+        val side = minOf(dp(24f) * preferences.fontScale, bounds.width() * .78f, bounds.height() * .72f)
+        val checkpoint = canvas.save()
+        canvas.translate(bounds.centerX(), bounds.centerY())
+        canvas.scale(side / 24f, side / 24f)
+        glyphPaint.color = color
+        glyphPaint.style = Paint.Style.STROKE
+        glyph.rewind()
+        when (action) {
+            KeyAction.SHIFT -> {
+                if (shift != ShiftState.OFF) glyphPaint.style = Paint.Style.FILL
+                if (shift == ShiftState.LOCKED) {
+                    canvas.drawLine(-5f, 9f, 5f, 9f, glyphPaint)
+                    canvas.translate(0f, -2f)
+                }
+                glyph.moveTo(0f, -8f)
+                glyph.lineTo(9f, 1f)
+                glyph.lineTo(4.5f, 1f)
+                glyph.lineTo(4.5f, 7f)
+                glyph.lineTo(-4.5f, 7f)
+                glyph.lineTo(-4.5f, 1f)
+                glyph.lineTo(-9f, 1f)
+                glyph.close()
+            }
+            KeyAction.DELETE -> {
+                glyph.moveTo(-10f, 0f)
+                glyph.lineTo(-4.5f, -7f)
+                glyph.lineTo(8f, -7f)
+                glyph.quadTo(10f, -7f, 10f, -5f)
+                glyph.lineTo(10f, 5f)
+                glyph.quadTo(10f, 7f, 8f, 7f)
+                glyph.lineTo(-4.5f, 7f)
+                glyph.close()
+                glyph.moveTo(-1f, -3f)
+                glyph.lineTo(5f, 3f)
+                glyph.moveTo(5f, -3f)
+                glyph.lineTo(-1f, 3f)
+            }
+            KeyAction.ENTER -> {
+                glyph.moveTo(8f, -6f)
+                glyph.lineTo(8f, 2f)
+                glyph.lineTo(-8f, 2f)
+                glyph.moveTo(-3f, -3f)
+                glyph.lineTo(-8f, 2f)
+                glyph.lineTo(-3f, 7f)
+            }
+            else -> Unit
+        }
+        canvas.drawPath(glyph, glyphPaint)
+        canvas.restoreToCount(checkpoint)
     }
 
     private fun clipActionDisabled(action: KeyAction): Boolean =
@@ -1334,7 +1409,7 @@ internal class KeyboardView(
             destructive = 0xffad1d36.toInt()
         )
         const val KEY_TINT_HOLD_MS = 45L
-        const val KEY_RETURN_MS = 105L
+        const val KEY_RETURN_MS = 145L
         const val KEY_RELEASE_MS = 240L
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
