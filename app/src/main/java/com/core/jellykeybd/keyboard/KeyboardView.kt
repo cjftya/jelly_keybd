@@ -82,7 +82,8 @@ internal class KeyboardView(
     private val imageSource = Rect()
     private var backdrop = emptyList<Target>()
     private val targets = mutableListOf<Target>()
-    private var rows = keyboardRows(KeyboardMode(), false, "↵")
+    private var shift = ShiftState.OFF
+    private var rows = keyboardRows(KeyboardMode(), ShiftState.OFF, "↵")
     private var activePanel: KeyboardPanel? = null
     private var panelPage = 0
     private var clipboardSnapshot = ClipboardSnapshot()
@@ -183,7 +184,11 @@ internal class KeyboardView(
                     KeyAction.PASTE_CLIP -> target.key.label + if (target.clip?.let(isPinned) == true) ", 고정됨" else ""
                     KeyAction.DELETE -> "삭제"
                     KeyAction.ENTER -> if (target.key.label == "↵") "줄바꿈" else target.key.label
-                    KeyAction.SHIFT -> "Shift"
+                    KeyAction.SHIFT -> when (shift) {
+                        ShiftState.OFF -> "Shift"
+                        ShiftState.ONCE -> "Shift, 한 번 적용"
+                        ShiftState.LOCKED -> "Shift, 대문자 고정"
+                    }
                     KeyAction.SPACE -> "공백"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
@@ -253,10 +258,11 @@ internal class KeyboardView(
         ViewCompat.setAccessibilityDelegate(this, accessibility)
     }
 
-    fun setBoard(mode: KeyboardMode, shifted: Boolean, enterLabel: String, canUseClipboard: Boolean) {
+    fun setBoard(mode: KeyboardMode, shift: ShiftState, enterLabel: String, canUseClipboard: Boolean) {
         clipboardAvailable = canUseClipboard
         if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
-        rows = keyboardRows(mode, shifted, enterLabel)
+        this.shift = shift
+        rows = keyboardRows(mode, shift, enterLabel)
         buildTargets()
         invalidate()
     }
@@ -608,6 +614,7 @@ internal class KeyboardView(
             val action = target.key.action
             val primary = action == KeyAction.TEXT || action == KeyAction.HANGUL_JAMO ||
                 action == KeyAction.CONSONANT || action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
+            val activeShift = action == KeyAction.SHIFT && shift != ShiftState.OFF
             paint.color = when {
                 index == pressed || typingTouches.isHeld(target) -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
                 primary -> keyColor
@@ -618,7 +625,7 @@ internal class KeyboardView(
             if (action != KeyAction.PANEL_STATUS) canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
             val size = if (primary) dp(20f) else dp(15f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
-            label(canvas, target.key.label, target.bounds, text, textSize)
+            label(canvas, target.key.label, target.bounds, if (activeShift) accent else text, textSize)
             target.key.alternate?.let { alternate ->
                 paint.color = if (dark) 0xffb8adc8.toInt() else 0xff645d70.toInt()
                 paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)

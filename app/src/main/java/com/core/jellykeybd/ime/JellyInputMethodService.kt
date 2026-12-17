@@ -8,9 +8,11 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -24,6 +26,7 @@ import com.core.jellykeybd.keyboard.Board
 import com.core.jellykeybd.keyboard.Key
 import com.core.jellykeybd.keyboard.KeyAction
 import com.core.jellykeybd.keyboard.KeyboardMode
+import com.core.jellykeybd.keyboard.KeyboardShift
 import com.core.jellykeybd.keyboard.KeyboardView
 import com.core.jellykeybd.settings.SettingsActivity
 import java.io.IOException
@@ -46,7 +49,7 @@ class JellyInputMethodService : InputMethodService() {
     private var keyboard: KeyboardView? = null
     private var preferredLanguage = Board.KOREAN
     private val mode = KeyboardMode()
-    private var shifted = false
+    private val shift = KeyboardShift()
     private var info: EditorInfo? = null
     private val touchBounds = Rect()
     private val location = IntArray(2)
@@ -66,7 +69,7 @@ class JellyInputMethodService : InputMethodService() {
                     if (mode.board.isKorean) {
                         keyboard?.stopInput()
                         session.finish(currentInputConnection)
-                        shifted = false
+                        shift.reset()
                     }
                     mode.setKoreanBoard(when (it.koreanLayout) {
                         KoreanLayout.CHEONJIIN -> Board.KOREAN
@@ -120,9 +123,10 @@ class JellyInputMethodService : InputMethodService() {
         session.start(attribute)
         info = attribute
         keyboard?.closePanel()
+        shift.cancelDoubleTap()
         if (!restarting) {
             mode.reset(boardFor(attribute), preferredLanguage)
-            shifted = false
+            shift.reset()
         }
         updateKeyboard()
     }
@@ -141,6 +145,7 @@ class JellyInputMethodService : InputMethodService() {
         keyboard?.closePanel()
         keyboard?.stopInput()
         session.finish(currentInputConnection)
+        shift.cancelDoubleTap()
         super.onFinishInputView(finishingInput)
     }
 
@@ -199,6 +204,7 @@ class JellyInputMethodService : InputMethodService() {
     }
 
     private fun handleKey(key: Key) {
+        if (key.action != KeyAction.SHIFT) shift.cancelDoubleTap()
         if (key.action == KeyAction.PICKER) {
             getSystemService(InputMethodManager::class.java).showInputMethodPicker()
             return
@@ -208,10 +214,7 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.TEXT, KeyAction.HANGUL_JAMO -> {
                 if (key.action == KeyAction.HANGUL_JAMO) session.jamo(connection, key.value.single())
                 else session.text(connection, key.value)
-                if (shifted) {
-                    shifted = false
-                    updateKeyboard()
-                }
+                if (shift.consumeKey(mode.board, key)) updateKeyboard()
             }
             KeyAction.VOWEL -> session.vowel(connection, key.value.single())
             KeyAction.CONSONANT -> session.consonant(connection, key.value, preferences.tapInterval.toLong())
@@ -219,7 +222,10 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.ENTER -> session.enter(connection, info)
             KeyAction.SPACE -> session.space(connection, finishCompositionFirst = mode.board == Board.KOREAN)
             KeyAction.SHIFT -> {
-                shifted = !shifted
+                shift.tap(
+                    SystemClock.uptimeMillis(),
+                    ViewConfiguration.getDoubleTapTimeout().toLong().takeIf { mode.board == Board.ENGLISH }
+                )
                 updateKeyboard()
             }
             KeyAction.LANGUAGE, KeyAction.NUMBER, KeyAction.SYMBOL, KeyAction.RETURN_TO_LETTERS,
@@ -229,7 +235,7 @@ class JellyInputMethodService : InputMethodService() {
                 if (key.action == KeyAction.LANGUAGE) {
                     preferredLanguage = if (mode.alphabet.isKorean) Board.KOREAN else Board.ENGLISH
                 }
-                shifted = false
+                shift.reset()
                 updateKeyboard()
             }
             KeyAction.PUNCTUATION -> session.punctuation(connection, key.value)
@@ -297,7 +303,7 @@ class JellyInputMethodService : InputMethodService() {
                 else -> "↵"
             }
         }
-        keyboard?.setBoard(mode, shifted, label, clipboardAllowed(current))
+        keyboard?.setBoard(mode, shift.state, label, clipboardAllowed(current))
     }
 
     private fun clipboardAllowed(editor: EditorInfo?): Boolean {

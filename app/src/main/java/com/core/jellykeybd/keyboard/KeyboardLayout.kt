@@ -27,8 +27,10 @@ internal data class KeyRow(
     val heightWeight: Float = 1f
 )
 
-internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: String): List<KeyRow> {
+internal fun keyboardRows(mode: KeyboardMode, shift: ShiftState, enterLabel: String): List<KeyRow> {
     val board = mode.board
+    val shifted = shift != ShiftState.OFF
+    val shiftKey = Key(if (shift == ShiftState.LOCKED) "⇪" else "⇧", KeyAction.SHIFT, weight = 1.5f)
     val symbolPage = mode.symbolPage
     val delete = Key("⌫", KeyAction.DELETE)
     val enter = Key(enterLabel, KeyAction.ENTER)
@@ -54,7 +56,7 @@ internal fun keyboardRows(mode: KeyboardMode, shifted: Boolean, enterLabel: Stri
         KeyRow(text("1234567890"), heightWeight = .8f),
         KeyRow(first),
         KeyRow(second, sideInset = .5f),
-        KeyRow(listOf(Key("⇧", KeyAction.SHIFT, weight = 1.5f)) + third + delete.copy(weight = 1.5f)),
+        KeyRow(listOf(shiftKey) + third + delete.copy(weight = 1.5f)),
         qwertyBottom(symbols)
     )
     fun pageKey(weight: Float) =
