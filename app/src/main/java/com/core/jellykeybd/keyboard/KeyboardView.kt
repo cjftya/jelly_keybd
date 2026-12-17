@@ -54,6 +54,21 @@ internal class KeyboardView(
         val preview: StaticLayout? = null
     )
 
+    private data class Colors(
+        val panel: Int,
+        val key: Int,
+        val utility: Int,
+        val text: Int,
+        val secondaryText: Int,
+        val grip: Int,
+        val accent: Int,
+        val active: Int,
+        val dialog: Int,
+        val destructive: Int
+    )
+
+    private enum class ToolbarIcon { EMOJI, CLIPBOARD, RESET, SETTINGS, PICKER }
+
     private var preferences = KeyboardPreferences()
     private var geometry: KeyboardGeometry? = null
     private var placement: Placement? = null
@@ -563,26 +578,33 @@ internal class KeyboardView(
             KeyboardTheme.SYSTEM -> resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         }
-        val text = if (dark) 0xfff3ecfa.toInt() else 0xff221c30.toInt()
-        val keyColor = if (dark) 0xff282338.toInt() else Color.WHITE
-        val utility = if (dark) 0xff3f3456.toInt() else 0xffe2d9f3.toInt()
-        val accent = if (dark) 0xffd7c5ff.toInt() else 0xff51378b.toInt()
-        paint.color = if (dark) 0xff181523.toInt() else 0xfff1edf7.toInt()
+        val colors = if (dark) darkColors else dayColors
+        val text = colors.text
+        val keyColor = colors.key
+        val utility = colors.utility
+        val accent = colors.accent
+        paint.color = colors.panel
         scratch.set(panel)
         canvas.drawRoundRect(scratch, dp(14f), dp(14f), paint)
-        paint.color = accent
-        val center = move.centerX()
-        val handleRadius = minOf(dp(17f), move.width() / 2f - dp(3f)).coerceAtLeast(0f)
-        canvas.drawRoundRect(center - handleRadius, move.centerY() - dp(2f),
-            center + handleRadius, move.centerY() + dp(2f), dp(2f), dp(2f), paint)
+        paint.color = if (grip == Grip.MOVE) accent else colors.grip
+        if (!move.isEmpty) {
+            val center = move.centerX()
+            val handleRadius = minOf(dp(14f), move.width() / 2f - dp(3f)).coerceAtLeast(0f)
+            canvas.drawRoundRect(center - handleRadius, move.centerY() - dp(1f),
+                center + handleRadius, move.centerY() + dp(1f), dp(1f), dp(1f), paint)
+        }
+        paint.color = if (grip == null || grip == Grip.MOVE) colors.grip else accent
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
         if (activePanel != KeyboardPanel.CLIPBOARD) {
-            label(canvas, "↺", reset, accent, dp(20f))
-            label(canvas, "⚙", settings, accent, dp(19f))
-            label(canvas, "◎", picker, accent, dp(19f))
-            drawPanelButton(canvas, emoji, KeyboardPanel.EMOJI, accent, utility)
-            if (clipboardAvailable) drawPanelButton(canvas, clipboard, KeyboardPanel.CLIPBOARD, accent, utility)
+            drawToolbarButton(canvas, reset, ToolbarIcon.RESET, colors, pressed = toolPressed == RESET_ID)
+            drawToolbarButton(canvas, settings, ToolbarIcon.SETTINGS, colors, pressed = toolPressed == SETTINGS_ID)
+            drawToolbarButton(canvas, picker, ToolbarIcon.PICKER, colors, pressed = toolPressed == PICKER_ID)
+            drawToolbarButton(canvas, emoji, ToolbarIcon.EMOJI, colors,
+                active = activePanel == KeyboardPanel.EMOJI, pressed = toolPressed == EMOJI_ID)
+            if (clipboardAvailable) {
+                drawToolbarButton(canvas, clipboard, ToolbarIcon.CLIPBOARD, colors, pressed = toolPressed == CLIPBOARD_ID)
+            }
         }
         if (activePanel == KeyboardPanel.CLIPBOARD) {
             val visible = if (confirmingClipDeletion) backdrop else targets
@@ -607,13 +629,12 @@ internal class KeyboardView(
                 canvas.drawRect(panel, paint)
                 scratch.set(targets.first().bounds)
                 scratch.bottom = targets.last().bounds.bottom
-                paint.color = if (dark) 0xff302a40.toInt() else Color.WHITE
+                paint.color = colors.dialog
                 canvas.drawRoundRect(scratch, dp(20f), dp(20f), paint)
                 targets.forEachIndexed { index, target ->
                     val color = when {
                         index == pressed -> accent
-                        target.key.action == KeyAction.CLIPBOARD_CONFIRM_DELETE ->
-                            if (dark) 0xffff929c.toInt() else 0xffb51b37.toInt()
+                        target.key.action == KeyAction.CLIPBOARD_CONFIRM_DELETE -> colors.destructive
                         else -> text
                     }
                     label(canvas, target.key.label, target.bounds, color, dp(16f))
@@ -627,18 +648,18 @@ internal class KeyboardView(
                 action == KeyAction.CONSONANT || action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             val activeShift = action == KeyAction.SHIFT && shift != ShiftState.OFF
             paint.color = when {
-                index == pressed || typingTouches.isHeld(target) -> if (dark) 0xff615084.toInt() else 0xffd1c0f5.toInt()
+                index == pressed || typingTouches.isHeld(target) || activeShift -> colors.active
                 primary -> keyColor
                 else -> utility
             }
             scratch.set(target.bounds)
             scratch.inset(dp(2f), dp(2f))
             if (action != KeyAction.PANEL_STATUS) canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
-            val size = if (primary) dp(20f) else dp(15f)
+            val size = if (primary) dp(21f) else dp(16f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
             label(canvas, target.key.label, target.bounds, if (activeShift) accent else text, textSize)
             target.key.alternate?.let { alternate ->
-                paint.color = if (dark) 0xffb8adc8.toInt() else 0xff645d70.toInt()
+                paint.color = colors.secondaryText
                 paint.textSize = minOf(dp(10f), target.bounds.height() * .26f)
                 paint.textAlign = Paint.Align.RIGHT
                 canvas.drawText(alternate, scratch.right - dp(5f), scratch.top + dp(3f) - paint.ascent(), paint)
@@ -775,7 +796,7 @@ internal class KeyboardView(
             val x = scratch.left + dp(15f)
             val y = scratch.top + dp(15f)
             val selected = item in selectedClips
-            paint.color = if (Color.luminance(accent) > .5f) 0xff302a40.toInt() else Color.WHITE
+            paint.color = if (Color.luminance(accent) > .5f) 0xff252831.toInt() else Color.WHITE
             canvas.drawCircle(x, y, dp(10f), paint)
             paint.color = accent
             paint.style = Paint.Style.STROKE
@@ -792,27 +813,67 @@ internal class KeyboardView(
         }
     }
 
-    private fun drawPanelButton(canvas: Canvas, bounds: RectF, menu: KeyboardPanel, accent: Int, utility: Int) {
-        val x = bounds.centerX()
-        val y = bounds.centerY()
-        if (activePanel == menu) {
-            paint.color = utility
-            canvas.drawCircle(x, y, dp(13f), paint)
-        }
-        paint.color = accent
+    private fun drawToolbarButton(
+        canvas: Canvas,
+        bounds: RectF,
+        icon: ToolbarIcon,
+        colors: Colors,
+        active: Boolean = false,
+        pressed: Boolean = false
+    ) {
+        if (bounds.isEmpty) return
+        val save = canvas.save()
+        canvas.translate(bounds.centerX(), bounds.centerY())
+        val unit = minOf(dp(1f), bounds.width() / 26f, bounds.height() / 26f)
+        canvas.scale(unit, unit)
+        paint.color = if (active || pressed) colors.active else colors.utility
+        canvas.drawCircle(0f, 0f, 12f, paint)
+        paint.color = if (active || pressed) colors.accent else colors.text
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1.6f)
-        if (menu == KeyboardPanel.EMOJI) {
-            canvas.drawCircle(x, y, dp(8f), paint)
-            canvas.drawArc(x - dp(4f), y - dp(3f), x + dp(4f), y + dp(4f), 15f, 150f, false, paint)
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(x - dp(2.8f), y - dp(2f), dp(1f), paint)
-            canvas.drawCircle(x + dp(2.8f), y - dp(2f), dp(1f), paint)
-        } else {
-            canvas.drawRoundRect(x - dp(6.5f), y - dp(7f), x + dp(6.5f), y + dp(8f), dp(2f), dp(2f), paint)
-            canvas.drawRoundRect(x - dp(3f), y - dp(8f), x + dp(3f), y - dp(4f), dp(1f), dp(1f), paint)
+        paint.strokeWidth = 1.5f
+        val previousCap = paint.strokeCap
+        paint.strokeCap = Paint.Cap.ROUND
+        when (icon) {
+            ToolbarIcon.EMOJI -> {
+                canvas.drawCircle(0f, 0f, 7.5f, paint)
+                canvas.drawArc(-3.5f, -2.5f, 3.5f, 4f, 20f, 140f, false, paint)
+                canvas.drawPoint(-2.5f, -2f, paint)
+                canvas.drawPoint(2.5f, -2f, paint)
+            }
+            ToolbarIcon.CLIPBOARD -> {
+                canvas.drawRoundRect(-6f, -6f, 6f, 7.5f, 1.8f, 1.8f, paint)
+                paint.style = Paint.Style.FILL
+                val ink = paint.color
+                paint.color = if (pressed) colors.active else colors.utility
+                canvas.drawRect(-3f, -8f, 3f, -4f, paint)
+                paint.color = ink
+                paint.style = Paint.Style.STROKE
+                canvas.drawRoundRect(-3f, -8f, 3f, -4f, 1f, 1f, paint)
+            }
+            ToolbarIcon.RESET -> {
+                canvas.drawArc(-6.5f, -6.5f, 6.5f, 6.5f, 215f, 295f, false, paint)
+                canvas.drawLine(-5.3f, -3.7f, -5.3f, -7.4f, paint)
+                canvas.drawLine(-5.3f, -3.7f, -1.6f, -3.7f, paint)
+            }
+            ToolbarIcon.SETTINGS -> {
+                canvas.drawCircle(0f, 0f, 2.2f, paint)
+                canvas.drawCircle(0f, 0f, 5.6f, paint)
+                repeat(8) {
+                    canvas.drawLine(0f, -7.4f, 0f, -5.6f, paint)
+                    canvas.rotate(45f)
+                }
+            }
+            ToolbarIcon.PICKER -> {
+                canvas.drawRoundRect(-8f, -5.5f, 8f, 5.5f, 1.8f, 1.8f, paint)
+                for (x in -4..4 step 4) {
+                    canvas.drawPoint(x.toFloat(), -1.8f, paint)
+                }
+                canvas.drawLine(-3.5f, 2f, 3.5f, 2f, paint)
+            }
         }
+        paint.strokeCap = previousCap
         paint.style = Paint.Style.FILL
+        canvas.restoreToCount(save)
     }
 
     private fun drawEdgeGrip(canvas: Canvas, x: Float) {
@@ -1205,6 +1266,30 @@ internal class KeyboardView(
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
     private companion object {
+        val darkColors = Colors(
+            panel = 0xff191b20.toInt(),
+            key = 0xff353840.toInt(),
+            utility = 0xff252831.toInt(),
+            text = 0xfff3f3f7.toInt(),
+            secondaryText = 0xffbcc0cc.toInt(),
+            grip = 0xff878c9a.toInt(),
+            accent = 0xffe0d4ff.toInt(),
+            active = 0xff554573.toInt(),
+            dialog = 0xff252831.toInt(),
+            destructive = 0xffff929c.toInt()
+        )
+        val dayColors = Colors(
+            panel = 0xffe9ebf1.toInt(),
+            key = Color.WHITE,
+            utility = 0xffd7dbe6.toInt(),
+            text = 0xff232632.toInt(),
+            secondaryText = 0xff565d6d.toInt(),
+            grip = 0xff71798c.toInt(),
+            accent = 0xff4e347c.toInt(),
+            active = 0xffe5daf8.toInt(),
+            dialog = Color.WHITE,
+            destructive = 0xffad1d36.toInt()
+        )
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
         const val PICKER_ID = 1002
