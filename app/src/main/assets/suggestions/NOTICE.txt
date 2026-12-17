@@ -1,0 +1,12 @@
+FrequencyWords by hermitdave
+https://github.com/hermitdave/FrequencyWords
+https://creativecommons.org/licenses/by-sa/4.0/
+
+ko-words.txt is adapted from content/2016/ko/ko_50k.txt (OpenSubtitles2016).
+en-words.txt is adapted from content/2018/en/en_50k.txt (OpenSubtitles2018).
+https://opus.nlpl.eu/
+https://www.opensubtitles.org/
+
+Jelly Keyboard filters entries by script and length, removes duplicates,
+keeps up to 20,000 entries per language, and uses a tab before the count.
+These adapted word lists are distributed under CC BY-SA 4.0.

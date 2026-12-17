@@ -88,6 +88,11 @@ internal class KeyboardView(
     private var viewportDensity = 0f
     private val panel = Rect()
     private val toolbar = RectF()
+    private var suggestions = emptyList<String>()
+    private var showSuggestionTools = false
+    private var pressedSuggestion: Key? = null
+    private val showingSuggestions: Boolean
+        get() = activePanel == null && suggestions.isNotEmpty() && !showSuggestionTools
     private val reset = RectF()
     private val settings = RectF()
     private val picker = RectF()
@@ -179,7 +184,7 @@ internal class KeyboardView(
 
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
             ids.addAll(targets.indices)
-            if (!panel.isEmpty && activePanel != KeyboardPanel.CLIPBOARD) {
+            if (!panel.isEmpty && activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
                 ids.add(RESET_ID)
                 ids.add(SETTINGS_ID)
                 ids.add(PICKER_ID)
@@ -218,6 +223,7 @@ internal class KeyboardView(
                         ShiftState.LOCKED -> "Shift, 대문자 고정"
                     }
                     KeyAction.SPACE -> "공백"
+                    KeyAction.SUGGESTION_TOOLS -> if (showingSuggestions) "도구 모음 표시" else "추천어 표시"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
                     KeyAction.PANEL_PAGE -> if (target.key.value == "-1") "이전 페이지" else "다음 페이지"
@@ -296,6 +302,14 @@ internal class KeyboardView(
         }
         this.shift = shift
         rows = keyboardRows(mode, shift, enterLabel)
+        buildTargets()
+        invalidate()
+    }
+
+    fun setSuggestions(value: List<String>) {
+        if (suggestions == value) return
+        suggestions = value
+        showSuggestionTools = false
         buildTargets()
         invalidate()
     }
@@ -474,6 +488,21 @@ internal class KeyboardView(
             val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
+            if (showingSuggestions) {
+                listOf(emoji, clipboard, settings, picker, reset, move).forEach { it.setEmpty() }
+                targets.add(Target(
+                    RectF(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom),
+                    Key("‹", KeyAction.SUGGESTION_TOOLS)
+                ))
+                val start = toolbar.left + actionWidth
+                val width = (toolbar.right - start) / 3f
+                suggestions.forEachIndexed { index, word ->
+                    targets.add(Target(
+                        RectF(start + width * index, buttonTop, start + width * (index + 1), toolbar.bottom),
+                        Key(word, KeyAction.SUGGESTION)
+                    ))
+                }
+            }
         }
         accessibility.invalidateRoot()
     }
@@ -609,7 +638,7 @@ internal class KeyboardView(
         paint.color = if (grip == null || grip == Grip.MOVE) colors.grip else accent
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
-        if (activePanel != KeyboardPanel.CLIPBOARD) {
+        if (activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
             drawToolbarButton(canvas, reset, ToolbarIcon.RESET, colors, pressed = toolPressed == RESET_ID)
             drawToolbarButton(canvas, settings, ToolbarIcon.SETTINGS, colors, pressed = toolPressed == SETTINGS_ID)
             drawToolbarButton(canvas, picker, ToolbarIcon.PICKER, colors, pressed = toolPressed == PICKER_ID)
@@ -660,6 +689,11 @@ internal class KeyboardView(
         releasedKeys.values.removeAll { !animatePress || now - it >= KEY_RELEASE_MS }
         targets.forEachIndexed { index, target ->
             val action = target.key.action
+            if (action == KeyAction.SUGGESTION || action == KeyAction.SUGGESTION_TOOLS) {
+                val color = if (index == pressed) accent else text
+                label(canvas, target.key.label, target.bounds, color, dp(15f))
+                return@forEachIndexed
+            }
             val primary = action == KeyAction.TEXT || action == KeyAction.HANGUL_JAMO ||
                 action == KeyAction.CONSONANT || action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             val activeShift = action == KeyAction.SHIFT && shift != ShiftState.OFF
@@ -1019,6 +1053,9 @@ internal class KeyboardView(
                 val top = event.y < toolbar.bottom
                 toolPressed = toolbarActionAt(event.x, event.y)
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
+                pressedSuggestion = targets.getOrNull(pressed)?.key?.takeIf {
+                    it.action == KeyAction.SUGGESTION || it.action == KeyAction.SUGGESTION_TOOLS
+                }
                 grip = when {
                     confirmingClipDeletion -> null
                     event.x < panel.left + edge -> if (top) Grip.TOP_LEFT else Grip.LEFT
@@ -1102,7 +1139,9 @@ internal class KeyboardView(
                     stopInput()
                     return true
                 }
-                val target = targets.getOrNull(pressed)?.takeIf { insideTarget(it, x, y) }
+                val target = targets.getOrNull(pressed)?.takeIf {
+                    insideTarget(it, x, y) && (pressedSuggestion == null || pressedSuggestion == it.key)
+                }
                 val moved = placement != dragStart && grip != null
                 if (moved) {
                     val current = checkNotNull(placement)
@@ -1123,7 +1162,9 @@ internal class KeyboardView(
                 } else if (target != null) {
                     val wasLongPress = consumedPress
                     stopInput()
-                    if (activePanel != KeyboardPanel.CLIPBOARD) showKeyRelease(target)
+                    if (activePanel != KeyboardPanel.CLIPBOARD &&
+                        target.key.action != KeyAction.SUGGESTION && target.key.action != KeyAction.SUGGESTION_TOOLS
+                    ) showKeyRelease(target)
                     if (!wasLongPress) activate(target)
                     return true
                 }
@@ -1238,6 +1279,12 @@ internal class KeyboardView(
     private fun activate(target: Target) {
         if (clipActionDisabled(target.key.action)) return
         when (target.key.action) {
+            KeyAction.SUGGESTION_TOOLS -> {
+                showSuggestionTools = true
+                buildTargets()
+                invalidate()
+                return
+            }
             KeyAction.PANEL_PAGE -> {
                 val pages = when (activePanel) {
                     KeyboardPanel.CLIPBOARD -> clipboardPageCount(clips.size, clipboardPageSize)

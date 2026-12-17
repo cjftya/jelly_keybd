@@ -3,6 +3,7 @@ package com.core.jellykeybd.ime
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import com.core.jellykeybd.engine.CheonjiinEngine
 import com.core.jellykeybd.engine.CompositionUpdate
@@ -20,6 +21,8 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     private var selectionStart = -1
     private var selectionEnd = -1
     private var pendingCursor = -1
+
+    val hasSelection: Boolean get() = selectionStart != selectionEnd
 
     fun start(info: EditorInfo?) {
         engine.reset()
@@ -100,6 +103,33 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     fun text(connection: InputConnection, value: String) {
         finish(connection)
         connection.commitText(value, 1)
+    }
+
+    fun acceptSuggestion(connection: InputConnection, context: SuggestionContext, word: String, korean: Boolean) {
+        connection.beginBatchEdit()
+        try {
+            val request = ExtractedTextRequest().apply {
+                hintMaxChars = 96
+                hintMaxLines = 1
+            }
+            val extracted = connection.getExtractedText(request, 0) ?: return
+            val text = extracted.text?.toString() ?: return
+            val cursor = extracted.selectionEnd
+            if (extracted.startOffset < 0 || cursor != extracted.selectionStart || cursor !in 0..text.length) return
+            val before = text.substring((cursor - 96).coerceAtLeast(0), cursor)
+            val after = text.getOrNull(cursor)?.toString().orEmpty()
+            if (SuggestionContext.read(before, after, korean) != context) return
+
+            finish(connection)
+            if (context.prefix.isNotEmpty()) {
+                val end = extracted.startOffset + cursor
+                if (!connection.setComposingRegion(end - context.prefix.length, end)) return
+            }
+            val suffix = if (after.isEmpty()) " " else ""
+            if (!connection.commitText(word + suffix, 1)) connection.finishComposingText()
+        } finally {
+            connection.endBatchEdit()
+        }
     }
 
     fun enter(connection: InputConnection, info: EditorInfo?) {

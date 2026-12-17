@@ -1,6 +1,7 @@
 package com.core.jellykeybd.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -26,12 +27,14 @@ data class KeyboardPreferences(
     val tapInterval: Int = 650,
     val placements: Map<String, SavedPlacement> = emptyMap(),
     val resetGeneration: Int = 0,
-    val koreanLayout: KoreanLayout = KoreanLayout.CHEONJIIN
+    val koreanLayout: KoreanLayout = KoreanLayout.CHEONJIIN,
+    val showSuggestions: Boolean = false
 )
 
 class PreferencesRepository(context: Context) {
     private val store = context.applicationContext.keyboardDataStore
     private val koreanLayout = stringPreferencesKey("korean_layout")
+    private val suggestions = booleanPreferencesKey("show_suggestions")
     private val theme = stringPreferencesKey("theme")
     private val font = floatPreferencesKey("font")
     private val haptics = intPreferencesKey("haptics")
@@ -57,11 +60,13 @@ class PreferencesRepository(context: Context) {
             (preferences[interval] ?: 650).coerceIn(300, 1200),
             placements,
             preferences[generation] ?: 0,
-            KoreanLayout.entries.firstOrNull { it.name == preferences[koreanLayout] } ?: KoreanLayout.CHEONJIIN
+            KoreanLayout.entries.firstOrNull { it.name == preferences[koreanLayout] } ?: KoreanLayout.CHEONJIIN,
+            preferences[suggestions] ?: false
         )
     }
 
     suspend fun koreanLayout(value: KoreanLayout) { store.edit { it[koreanLayout] = value.name } }
+    suspend fun suggestions(enabled: Boolean) { store.edit { it[suggestions] = enabled } }
     suspend fun theme(value: KeyboardTheme) { store.edit { it[theme] = value.name } }
     suspend fun font(value: Float) { store.edit { it[font] = value } }
     suspend fun haptics(value: Int) { store.edit { it[haptics] = value } }

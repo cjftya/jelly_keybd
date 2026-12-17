@@ -94,6 +94,11 @@ class SettingsActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("추천어 표시")
+                            Switch(preferences.showSuggestions, { scope.launch { repository.suggestions(it) } })
+                        }
                         Text("테마", style = MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             KeyboardTheme.entries.forEach { theme ->
@@ -125,7 +130,9 @@ class SettingsActivity : ComponentActivity() {
                         TextButton(onClick = {
                             scope.launch {
                                 license = withContext(Dispatchers.IO) {
-                                    assets.open("apache-2.0.txt").bufferedReader().use { it.readText() }
+                                    listOf("apache-2.0.txt", "suggestions/NOTICE.txt").joinToString("\n\n") { path ->
+                                        assets.open(path).bufferedReader().use { it.readText() }
+                                    }
                                 }
                             }
                         }) { Text("오픈소스 라이선스") }

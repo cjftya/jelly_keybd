@@ -8,12 +8,14 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.core.view.inputmethod.EditorInfoCompat
@@ -31,9 +33,13 @@ import com.core.jellykeybd.keyboard.KeyboardView
 import com.core.jellykeybd.settings.SettingsActivity
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class JellyInputMethodService : InputMethodService() {
@@ -53,6 +59,12 @@ class JellyInputMethodService : InputMethodService() {
     private var info: EditorInfo? = null
     private val touchBounds = Rect()
     private val location = IntArray(2)
+    private var inputViewActive = false
+    private var suggestionJob: Job? = null
+    private var suggestionContext: SuggestionContext? = null
+    private var suggestedWords = emptyList<String>()
+    private val koreanDictionary = loadDictionary("ko")
+    private val englishDictionary = loadDictionary("en")
 
     override fun onCreate() {
         super.onCreate()
@@ -63,6 +75,7 @@ class JellyInputMethodService : InputMethodService() {
         scope.launch {
             repository.values.collect {
                 val layoutChanged = preferences.koreanLayout != it.koreanLayout
+                val suggestionsChanged = preferences.showSuggestions != it.showSuggestions
                 preferences = it
                 keyboard?.setPreferences(it)
                 if (layoutChanged) {
@@ -77,6 +90,7 @@ class JellyInputMethodService : InputMethodService() {
                     })
                     updateKeyboard()
                 }
+                if (layoutChanged || suggestionsChanged) refreshSuggestions()
             }
         }
     }
@@ -120,6 +134,7 @@ class JellyInputMethodService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        clearSuggestions()
         session.start(attribute)
         info = attribute
         keyboard?.closePanel()
@@ -129,10 +144,13 @@ class JellyInputMethodService : InputMethodService() {
             shift.reset()
         }
         updateKeyboard()
+        refreshSuggestions()
     }
 
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(attribute, restarting)
+        inputViewActive = true
+        refreshSuggestions()
         if (clipboardAllowed(attribute)) clipboardHistory.capture()
     }
 
@@ -142,6 +160,8 @@ class JellyInputMethodService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        inputViewActive = false
+        clearSuggestions()
         keyboard?.closePanel()
         keyboard?.stopInput()
         session.finish(currentInputConnection)
@@ -150,6 +170,8 @@ class JellyInputMethodService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        inputViewActive = false
+        clearSuggestions()
         keyboard?.closePanel()
         keyboard?.stopInput()
         session.finish(currentInputConnection)
@@ -163,6 +185,7 @@ class JellyInputMethodService : InputMethodService() {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         session.selection(currentInputConnection, newSelStart, newSelEnd, candidatesEnd)
+        refreshSuggestions()
     }
 
     override fun onComputeInsets(outInsets: Insets) {
@@ -231,6 +254,7 @@ class JellyInputMethodService : InputMethodService() {
             KeyAction.LANGUAGE, KeyAction.NUMBER, KeyAction.SYMBOL, KeyAction.RETURN_TO_LETTERS,
             KeyAction.NEXT_SYMBOL_PAGE -> {
                 session.finish(connection)
+                clearSuggestions()
                 mode.select(key.action)
                 if (key.action == KeyAction.LANGUAGE) {
                     preferredLanguage = if (mode.alphabet.isKorean) Board.KOREAN else Board.ENGLISH
@@ -239,11 +263,85 @@ class JellyInputMethodService : InputMethodService() {
                 updateKeyboard()
             }
             KeyAction.PUNCTUATION -> session.punctuation(connection, key.value)
-            KeyAction.PICKER, KeyAction.PANEL_PAGE,
+            KeyAction.SUGGESTION -> {
+                val context = suggestionContext
+                if (context != null && key.value in suggestedWords && suggestionsAllowed()) {
+                    session.acceptSuggestion(connection, context, key.value, mode.board.isKorean)
+                }
+            }
+            KeyAction.PICKER, KeyAction.PANEL_PAGE, KeyAction.SUGGESTION_TOOLS,
             KeyAction.PANEL_STATUS, KeyAction.CLOSE_PANEL, KeyAction.PASTE_CLIP,
             KeyAction.CLIPBOARD_SYSTEM_PASTE, KeyAction.CLIPBOARD_CANCEL_SELECTION,
             KeyAction.CLIPBOARD_SELECT_ALL, KeyAction.CLIPBOARD_DELETE_SELECTION, KeyAction.CLIPBOARD_CANCEL_DELETE,
             KeyAction.CLIPBOARD_CONFIRM_DELETE, KeyAction.CLIPBOARD_PIN_SELECTION -> Unit
+        }
+        refreshSuggestions()
+    }
+
+    private fun loadDictionary(language: String) = scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        try {
+            assets.open("suggestions/$language-words.txt").bufferedReader().use {
+                SuggestionDictionary(it.lineSequence(), korean = language == "ko")
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun refreshSuggestions() {
+        suggestionJob?.cancel()
+        if (!suggestionsAllowed() || session.hasSelection) {
+            clearSuggestions()
+            return
+        }
+        suggestionJob = scope.launch {
+            delay(45)
+            val korean = mode.board.isKorean
+            val dictionary = (if (korean) koreanDictionary else englishDictionary).await()
+            val connection = currentInputConnection
+            val context = connection?.let { readSuggestionContext(it, korean) }
+            suggestionContext = context
+            suggestedWords = if (context == null) emptyList() else dictionary?.suggest(context).orEmpty()
+            keyboard?.setSuggestions(suggestedWords)
+        }
+    }
+
+    private fun clearSuggestions() {
+        suggestionJob?.cancel()
+        suggestionJob = null
+        suggestionContext = null
+        suggestedWords = emptyList()
+        keyboard?.setSuggestions(emptyList())
+    }
+
+    private fun readSuggestionContext(connection: InputConnection, korean: Boolean): SuggestionContext? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            connection.getSurroundingText(96, 1, 0)?.let {
+                if (it.selectionStart != it.selectionEnd || it.selectionStart !in 0..it.text.length) return null
+                return SuggestionContext.read(
+                    it.text.subSequence(0, it.selectionStart).toString(),
+                    it.text.subSequence(it.selectionEnd, it.text.length).toString(),
+                    korean
+                )
+            }
+        }
+        val before = connection.getTextBeforeCursor(96, 0)?.toString() ?: return null
+        val after = connection.getTextAfterCursor(1, 0)?.toString() ?: return null
+        return SuggestionContext.read(before, after, korean)
+    }
+
+    private fun suggestionsAllowed(): Boolean {
+        if (!preferences.showSuggestions || !inputViewActive ||
+            (!mode.board.isKorean && mode.board != Board.ENGLISH) || !clipboardAllowed(info)
+        ) return false
+        val input = info?.inputType ?: return false
+        if (input and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT ||
+            input and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
+        ) return false
+        return when (input and InputType.TYPE_MASK_VARIATION) {
+            InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_FILTER -> false
+            else -> true
         }
     }
 
@@ -253,6 +351,7 @@ class JellyInputMethodService : InputMethodService() {
         session.finish(connection)
         if (connection.performContextMenuAction(android.R.id.paste)) {
             keyboard?.closePanel()
+            refreshSuggestions()
         } else {
             Toast.makeText(this, "이 입력칸에서 붙여넣기를 실행할 수 없어요", Toast.LENGTH_SHORT).show()
         }
@@ -286,6 +385,7 @@ class JellyInputMethodService : InputMethodService() {
             }
         }
         keyboard?.closePanel()
+        refreshSuggestions()
     }
 
     private fun updateKeyboard() {
