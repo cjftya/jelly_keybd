@@ -16,6 +16,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      apk-version: ${{ steps.sign.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -32,3 +34,71 @@ jobs:
           name: JellyKeyboard-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Sign and verify the release APK
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        id: sign
+        env:
+          RELEASE_SIGNING: ${{ secrets.JELLY_RELEASE_SIGNING }}
+          EXPECTED_CERT_SHA256: b416907cf3751bb9f7fd7bd4a5881b4234afd134ef0e21bfba77fce4ac0806ec
+        run: |
+          set -euo pipefail
+          umask 077
+          signing_dir="$(mktemp -d)"
+          trap 'rm -rf "$signing_dir"' EXIT
+          if [[ -z "$RELEASE_SIGNING" ]]; then
+            echo "::error::JELLY_RELEASE_SIGNING is missing"
+            exit 1
+          fi
+          jq -er '.keystore' <<< "$RELEASE_SIGNING" | base64 --decode > "$signing_dir/keystore.p12"
+          signing_password="$(jq -er '.password' <<< "$RELEASE_SIGNING")"
+          echo "::add-mask::$signing_password"
+          printf '%s\n' "$signing_password" > "$signing_dir/password"
+          unset RELEASE_SIGNING signing_password
+
+          tools_dir="$ANDROID_HOME/build-tools/37.0.0"
+          release_dir=app/build/outputs/apk/release
+          "$tools_dir/zipalign" -P 16 -f 4 "$release_dir/app-release-unsigned.apk" "$signing_dir/aligned.apk"
+          "$tools_dir/apksigner" sign \
+            --ks "$signing_dir/keystore.p12" --ks-key-alias jelly-keyboard \
+            --ks-pass "file:$signing_dir/password" \
+            --out JellyKeyboard-release.apk "$signing_dir/aligned.apk"
+          certificate="$("$tools_dir/apksigner" verify --print-certs JellyKeyboard-release.apk |
+            awk '/certificate SHA-256 digest:/ { print $NF }')"
+          if [[ "$certificate" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Release APK signing certificate does not match Jelly Keyboard 1.0.19"
+            exit 1
+          fi
+          version="$(jq -er '.elements[0].versionName' "$release_dir/output-metadata.json")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outcome == 'success'
+        with:
+          name: JellyKeyboard-release
+          path: JellyKeyboard-release.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JellyKeyboard-release
+      - name: Publish the signed APK for a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APK_VERSION: ${{ needs.build.outputs.apk-version }}
+        run: |
+          set -euo pipefail
+          tag="v$APK_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          gh release create "$tag" JellyKeyboard-release.apk \
+            --target "$GITHUB_SHA" --title "Jelly Keyboard $APK_VERSION" --latest \
+            --notes "Jelly Keyboard 전용 키로 서명한 릴리즈 APK예요. Android 7.0(API 24) 이상에서 사용할 수 있어요."
