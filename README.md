@@ -2,7 +2,14 @@
 
 Jelly Keyboard는 폴더블과 태블릿에서 크기와 위치를 조절할 수 있는 Android 시스템 키보드예요. 한글은 천지인과 두벌식 쿼티를 지원해요. Android 7.0(API 24) 이상을 지원해요.
 
-[Jelly Keyboard 1.0.18 APK 다운로드](https://github.com/cjftya/jelly_keybd/releases/download/v1.0.18/JellyKeyboard-debug.apk)
+[JellyKeyboard-release.apk](https://github.com/cjftya/jelly_keybd/releases/latest/download/JellyKeyboard-release.apk)
+
+Jelly Keyboard 전용 키로 서명한 설치 파일이에요. 기존 디버그판에서 처음 전환할 때는 서명이 달라 재설치가 필요해요.
+
+## 1.0.19에서 달라진 점
+
+- 다크·라이트 테마의 키 모서리, 하단 음영, Shift·삭제·줄바꿈 아이콘을 다듬었어요.
+- Enter에 라벤더 포인트를 넣고 키를 놓을 때 복원 효과를 개선했어요. 보라색 잔상은 약 0.24초 동안 유지돼요.
 
 ## 1.0.18에서 달라진 점
 
