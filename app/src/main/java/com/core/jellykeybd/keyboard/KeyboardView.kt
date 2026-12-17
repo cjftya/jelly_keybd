@@ -1,5 +1,6 @@
 package com.core.jellykeybd.keyboard
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
@@ -10,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
+import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -19,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowInsets
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
@@ -98,6 +101,9 @@ internal class KeyboardView(
     private val imageSource = Rect()
     private var backdrop = emptyList<Target>()
     private val targets = mutableListOf<Target>()
+    private val releasedKeys = mutableMapOf<RectF, Long>()
+    private var board = Board.KOREAN
+    private var symbolPage = 0
     private var shift = ShiftState.OFF
     private var rows = keyboardRows(KeyboardMode(), ShiftState.OFF, "↵")
     private var activePanel: KeyboardPanel? = null
@@ -277,6 +283,11 @@ internal class KeyboardView(
     fun setBoard(mode: KeyboardMode, shift: ShiftState, enterLabel: String, canUseClipboard: Boolean) {
         clipboardAvailable = canUseClipboard
         if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
+        if (board != mode.board || symbolPage != mode.symbolPage) {
+            releasedKeys.clear()
+            board = mode.board
+            symbolPage = mode.symbolPage
+        }
         this.shift = shift
         rows = keyboardRows(mode, shift, enterLabel)
         buildTargets()
@@ -638,19 +649,46 @@ internal class KeyboardView(
             }
             return
         }
+        val now = SystemClock.uptimeMillis()
+        val animatePress = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+        releasedKeys.values.removeAll { !animatePress || now - it >= KEY_RELEASE_MS }
         targets.forEachIndexed { index, target ->
             val action = target.key.action
             val primary = action == KeyAction.TEXT || action == KeyAction.HANGUL_JAMO ||
                 action == KeyAction.CONSONANT || action == KeyAction.VOWEL || action == KeyAction.SPACE || action == KeyAction.PASTE_CLIP
             val activeShift = action == KeyAction.SHIFT && shift != ShiftState.OFF
-            paint.color = when {
-                index == pressed || typingTouches.isHeld(target) || activeShift -> colors.active
+            val held = index == pressed || typingTouches.isHeld(target)
+            val elapsed = releasedKeys[target.bounds]?.let { now - it } ?: KEY_RELEASE_MS
+            val fadeProgress = ((elapsed - KEY_TINT_HOLD_MS).toFloat() / (KEY_RELEASE_MS - KEY_TINT_HOLD_MS))
+                .coerceIn(0f, 1f)
+            // Keep the tint briefly, then ease it out independently of the key shape.
+            val amount = if (held) 1f else 1f - fadeProgress * fadeProgress * (3f - 2f * fadeProgress)
+            val baseColor = when {
+                activeShift -> colors.active
                 primary -> keyColor
                 else -> utility
             }
+            val background = if (amount > 0f) ColorUtils.blendARGB(baseColor, colors.active, amount) else baseColor
+            val compression = if (held) 1f else (1f - elapsed / KEY_RETURN_MS.toFloat()).coerceIn(0f, 1f)
+            val scale = if (animatePress) 1f - .045f * compression else 1f
+            val save = if (scale < 1f) {
+                canvas.save().also { canvas.scale(scale, scale, target.bounds.centerX(), target.bounds.centerY()) }
+            } else {
+                -1
+            }
             scratch.set(target.bounds)
             scratch.inset(dp(2f), dp(2f))
-            if (action != KeyAction.PANEL_STATUS) canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+            if (action != KeyAction.PANEL_STATUS) {
+                paint.color = background
+                canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+                if (amount > 0f) {
+                    paint.color = ColorUtils.blendARGB(background, accent, amount * .38f)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = dp(1f)
+                    canvas.drawRoundRect(scratch, dp(8f), dp(8f), paint)
+                    paint.style = Paint.Style.FILL
+                }
+            }
             val size = if (primary) dp(21f) else dp(16f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
             label(canvas, target.key.label, target.bounds, if (activeShift) accent else text, textSize)
@@ -660,7 +698,9 @@ internal class KeyboardView(
                 paint.textAlign = Paint.Align.RIGHT
                 canvas.drawText(alternate, scratch.right - dp(5f), scratch.top + dp(3f) - paint.ascent(), paint)
             }
+            if (save >= 0) canvas.restoreToCount(save)
         }
+        if (releasedKeys.isNotEmpty()) postInvalidateOnAnimation()
     }
 
     private fun clipActionDisabled(action: KeyAction): Boolean =
@@ -1008,6 +1048,7 @@ internal class KeyboardView(
                 } else if (target != null) {
                     val wasLongPress = consumedPress
                     stopInput()
+                    if (activePanel != KeyboardPanel.CLIPBOARD) showKeyRelease(target)
                     if (!wasLongPress) activate(target)
                     return true
                 }
@@ -1081,7 +1122,12 @@ internal class KeyboardView(
             y >= bounds.top - slop && y < bounds.bottom + slop
     }
 
+    private fun showKeyRelease(target: Target) {
+        releasedKeys[target.bounds] = SystemClock.uptimeMillis()
+    }
+
     private fun finishTypingTouch(id: Int, accepted: Boolean) {
+        if (accepted) typingTouches.heldTarget(id)?.let(::showKeyRelease)
         val longPressConsumed = id == typingLongPressPointer && typingLongPressConsumed
         if (id == typingLongPressPointer) clearTypingLongPress()
         gestures.remove(id)
@@ -1245,6 +1291,7 @@ internal class KeyboardView(
         clearTypingLongPress()
         gestures.clear()
         typingTouches.clear()
+        releasedKeys.clear()
         pressed = -1
         grip = null
         dragStart = null
@@ -1286,6 +1333,9 @@ internal class KeyboardView(
             dialog = Color.WHITE,
             destructive = 0xffad1d36.toInt()
         )
+        const val KEY_TINT_HOLD_MS = 45L
+        const val KEY_RETURN_MS = 105L
+        const val KEY_RELEASE_MS = 240L
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
         const val PICKER_ID = 1002
