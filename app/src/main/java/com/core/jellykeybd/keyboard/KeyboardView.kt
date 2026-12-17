@@ -67,6 +67,8 @@ internal class KeyboardView(
     private var systemRight = 0
     private var viewportWidth = 0
     private var viewportHeight = 0
+    private var viewportDensity = 0f
+    private var viewHeightLimit = Int.MAX_VALUE
     private val panel = Rect()
     private val toolbar = RectF()
     private val reset = RectF()
@@ -352,7 +354,12 @@ internal class KeyboardView(
         val density = resources.displayMetrics.density
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec)
         val availableHeight = (configuration.screenHeightDp * density).roundToInt()
-            .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val heightLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
+            Int.MAX_VALUE
+        } else {
+            MeasureSpec.getSize(heightMeasureSpec)
+        }
         // The IME decor may already pad its input frame for the system bars.
         val parentView = parent as? View
         val left = (systemLeft - (parentView?.paddingLeft ?: 0)).coerceAtLeast(0)
@@ -361,17 +368,21 @@ internal class KeyboardView(
         val effectiveWidth = (availableWidth - left - right).coerceAtLeast(1)
         val currentProfile = displayProfile(configuration, (effectiveWidth / density).roundToInt())
         if (profile != currentProfile || viewportWidth != effectiveWidth ||
-            viewportHeight != availableHeight || navigationBottom != bottom ||
+            viewportHeight != availableHeight || viewportDensity != density ||
+            viewHeightLimit != heightLimit || navigationBottom != bottom ||
             safeLeft != left || safeRight != right
         ) {
+            if (grip != null) stopInput()
             if (profile != currentProfile) localPlacement = preferences.placements[currentProfile]
             profile = currentProfile
             viewportWidth = effectiveWidth
             viewportHeight = availableHeight
+            viewportDensity = density
+            viewHeightLimit = heightLimit
             navigationBottom = bottom
             safeLeft = left
             safeRight = right
-            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom)
+            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom, heightLimit)
             placement = geometry?.restore(localPlacement)
         }
         val current = checkNotNull(placement)
@@ -401,9 +412,9 @@ internal class KeyboardView(
             current.left + safeLeft + current.width, bottom)
         val edge = dp(12f)
         val toolHeight = if (activePanel == KeyboardPanel.CLIPBOARD) dp(44f) else dp(36f)
-        toolbar.set(panel.left + edge, panel.top.toFloat(), panel.right - edge, panel.top + toolHeight)
+        toolbar.set(panel.left + edge, panel.top.toFloat(), panel.right - edge, minOf(panel.bottom.toFloat(), panel.top + toolHeight))
         val actionWidth = minOf(dp(44f), toolbar.width() / 6f)
-        val buttonTop = toolbar.top + dp(6f)
+        val buttonTop = minOf(toolbar.bottom, toolbar.top + dp(6f))
         emoji.set(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom)
         clipboard.set(emoji.right, buttonTop, emoji.right + actionWidth, toolbar.bottom)
         settings.set(toolbar.right - actionWidth, buttonTop, toolbar.right, toolbar.bottom)
@@ -916,14 +927,15 @@ internal class KeyboardView(
                     return true
                 }
                 if (event.isCanceledPointerUp()) {
-                    cancelGesture()
+                    stopInput()
                     return true
                 }
                 val target = targets.getOrNull(pressed)?.takeIf { insideTarget(it, x, y) }
                 val moved = placement != dragStart && grip != null
                 if (moved) {
                     val current = checkNotNull(placement)
-                    localPlacement = geometry?.save(current)
+                    localPlacement = geometry?.save(current, localPlacement, heightChanged = current.height != dragStart?.height)
+                    dragStart = null
                     onPlacement(profile, localPlacement, preferences.resetGeneration)
                 } else if (toolPressed != 0 && toolPressed == toolbarActionAt(x, y)) {
                     haptic()
@@ -944,7 +956,7 @@ internal class KeyboardView(
                 }
                 stopInput()
             }
-            MotionEvent.ACTION_CANCEL -> cancelGesture()
+            MotionEvent.ACTION_CANCEL -> stopInput()
         }
         return true
     }
@@ -1166,15 +1178,12 @@ internal class KeyboardView(
         onKey(Key("◎", KeyAction.PICKER))
     }
 
-    private fun cancelGesture() {
-        if (grip != null) {
-            placement = dragStart
+    fun stopInput() {
+        val start = dragStart
+        if (grip != null && start != null && placement != start) {
+            placement = start
             requestLayout()
         }
-        stopInput()
-    }
-
-    fun stopInput() {
         clipboardPress.cancel()
         clearTypingLongPress()
         gestures.clear()
@@ -1188,7 +1197,7 @@ internal class KeyboardView(
     }
 
     override fun onDetachedFromWindow() {
-        cancelGesture()
+        stopInput()
         closePanel()
         super.onDetachedFromWindow()
     }

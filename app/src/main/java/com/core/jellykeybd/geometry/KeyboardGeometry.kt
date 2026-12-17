@@ -13,9 +13,13 @@ internal class KeyboardGeometry(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
     private val density: Float,
-    private val navigationBottom: Int
+    navigationBottom: Int,
+    viewHeightLimit: Int = Int.MAX_VALUE
 ) {
-    private val maxExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
+    private val viewportExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
+    private val defaultHeight = (.35f * viewportHeight).roundToInt()
+        .coerceIn(dp(180).coerceAtMost(viewportExtent), dp(288).coerceAtMost(viewportExtent))
+    private val maxExtent = minOf(viewportExtent, viewHeightLimit - navigationBottom).coerceAtLeast(1)
     private val minHeight = dp(180).coerceAtMost(maxExtent)
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
     private val maxOffset = dp(112).coerceAtMost((maxExtent - minHeight).coerceAtLeast(0))
@@ -23,7 +27,7 @@ internal class KeyboardGeometry(
     fun restore(saved: SavedPlacement?): Placement {
         if (saved == null) {
             val width = dp(620).coerceAtMost(viewportWidth)
-            val height = (.35f * viewportHeight).roundToInt().coerceIn(minHeight, dp(288).coerceAtMost(maxExtent))
+            val height = defaultHeight.coerceAtMost(maxExtent)
             return Placement((viewportWidth - width) / 2, width, height, 0)
         }
         val width = (saved.width * viewportWidth).roundToInt().coerceIn(minWidth, viewportWidth)
@@ -33,10 +37,15 @@ internal class KeyboardGeometry(
         return Placement(left, width, height, bottom)
     }
 
-    fun save(value: Placement) = SavedPlacement(
-        value.left.toFloat() / viewportWidth, value.width.toFloat() / viewportWidth,
-        value.height.toFloat() / viewportHeight, value.bottom.toFloat() / viewportHeight
-    )
+    fun save(value: Placement, saved: SavedPlacement? = null, heightChanged: Boolean = true): SavedPlacement {
+        // Moving or changing width should preserve the requested height when it is temporarily limited.
+        val height = if (heightChanged) value.height.toFloat() / viewportHeight
+            else saved?.height ?: (defaultHeight.toFloat() / viewportHeight)
+        return SavedPlacement(
+            value.left.toFloat() / viewportWidth, value.width.toFloat() / viewportWidth,
+            height, value.bottom.toFloat() / viewportHeight
+        )
+    }
 
     fun drag(start: Placement, grip: Grip, dx: Int, dy: Int): Placement {
         if (grip == Grip.MOVE) {

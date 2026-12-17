@@ -23,6 +23,30 @@ class KeyboardGeometryTest {
         assertEquals(initial.bottom, resized.bottom)
     }
 
+    @Test fun savedHeightRecoversAfterTemporarySpaceConstraint() {
+        val original = geometry.drag(geometry.restore(null), Grip.TOP, 0, -90)
+        val saved = geometry.save(original)
+        val constrained = KeyboardGeometry(900, 800, 1f, 24, viewHeightLimit = 252)
+        val fitted = constrained.restore(saved)
+
+        assertEquals(228, fitted.height)
+        assertEquals(0, fitted.bottom)
+        val narrower = constrained.drag(fitted, Grip.RIGHT, -50, 0)
+        val updated = constrained.save(narrower, saved, heightChanged = false)
+        assertEquals(original.copy(width = original.width - 50), geometry.restore(updated))
+    }
+
+    @Test fun availableSpaceBelowMinimumHeightAlsoLimitsDrag() {
+        val constrained = KeyboardGeometry(900, 800, 1f, 24, viewHeightLimit = 150)
+        val initial = constrained.restore(null)
+        val resized = constrained.drag(initial, Grip.TOP, 0, -100)
+        val moved = constrained.drag(initial, Grip.MOVE, 0, -100)
+
+        assertEquals(126, initial.height)
+        assertEquals(initial, resized)
+        assertEquals(initial, moved)
+    }
+
     @Test fun movementClampsToScreenAndRoundTripsByRatio() {
         val initial = geometry.restore(null)
         val moved = geometry.drag(initial, Grip.MOVE, -1000, -1000)
