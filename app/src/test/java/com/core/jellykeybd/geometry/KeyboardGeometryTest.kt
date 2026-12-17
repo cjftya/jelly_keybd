@@ -23,28 +23,35 @@ class KeyboardGeometryTest {
         assertEquals(initial.bottom, resized.bottom)
     }
 
+    @Test fun resizeContinuesAcrossMeasuredHeightChanges() {
+        val original = geometry.restore(null)
+        val first = geometry.drag(original, Grip.TOP, 0, -25)
+        assertEquals(original.height, first.fitHeight(original.height).height)
+
+        val second = geometry.drag(original, Grip.TOP, 0, -50)
+        assertEquals(original.height + 50, second.fitHeight(original.height + 50).height)
+        assertEquals(second, geometry.restore(geometry.save(second)))
+    }
+
+    @Test fun movingUpUsesAvailableSpaceWithoutChangingSavedOffset() {
+        val original = geometry.restore(null)
+        val moved = geometry.drag(original, Grip.MOVE, 0, -40)
+        val limited = moved.fitHeight(original.height + 10)
+
+        assertEquals(original.height, limited.height)
+        assertEquals(10, limited.bottom)
+        assertEquals(40, moved.fitHeight(original.height + 40).bottom)
+        assertEquals(moved, geometry.restore(geometry.save(moved)))
+    }
+
     @Test fun savedHeightRecoversAfterTemporarySpaceConstraint() {
         val original = geometry.drag(geometry.restore(null), Grip.TOP, 0, -90)
         val saved = geometry.save(original)
-        val constrained = KeyboardGeometry(900, 800, 1f, 24, viewHeightLimit = 252)
-        val fitted = constrained.restore(saved)
+        val fitted = geometry.restore(saved).fitHeight(228)
 
         assertEquals(228, fitted.height)
         assertEquals(0, fitted.bottom)
-        val narrower = constrained.drag(fitted, Grip.RIGHT, -50, 0)
-        val updated = constrained.save(narrower, saved, heightChanged = false)
-        assertEquals(original.copy(width = original.width - 50), geometry.restore(updated))
-    }
-
-    @Test fun availableSpaceBelowMinimumHeightAlsoLimitsDrag() {
-        val constrained = KeyboardGeometry(900, 800, 1f, 24, viewHeightLimit = 150)
-        val initial = constrained.restore(null)
-        val resized = constrained.drag(initial, Grip.TOP, 0, -100)
-        val moved = constrained.drag(initial, Grip.MOVE, 0, -100)
-
-        assertEquals(126, initial.height)
-        assertEquals(initial, resized)
-        assertEquals(initial, moved)
+        assertEquals(original, geometry.restore(saved).fitHeight(500))
     }
 
     @Test fun movementClampsToScreenAndRoundTripsByRatio() {

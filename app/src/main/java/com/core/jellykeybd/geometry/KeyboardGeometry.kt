@@ -5,7 +5,13 @@ import kotlin.math.roundToInt
 
 data class SavedPlacement(val left: Float, val width: Float, val height: Float, val bottom: Float)
 
-internal data class Placement(val left: Int, val width: Int, val height: Int, val bottom: Int)
+internal data class Placement(val left: Int, val width: Int, val height: Int, val bottom: Int) {
+    fun fitHeight(availableHeight: Int): Placement {
+        if (height + bottom <= availableHeight) return this
+        val fittedHeight = height.coerceAtMost(availableHeight)
+        return copy(height = fittedHeight, bottom = availableHeight - fittedHeight)
+    }
+}
 
 internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE }
 
@@ -13,22 +19,19 @@ internal class KeyboardGeometry(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
     private val density: Float,
-    navigationBottom: Int,
-    viewHeightLimit: Int = Int.MAX_VALUE
+    navigationBottom: Int
 ) {
-    private val viewportExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
-    private val defaultHeight = (.35f * viewportHeight).roundToInt()
-        .coerceIn(dp(180).coerceAtMost(viewportExtent), dp(288).coerceAtMost(viewportExtent))
-    private val maxExtent = minOf(viewportExtent, viewHeightLimit - navigationBottom).coerceAtLeast(1)
+    private val maxExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
     private val minHeight = dp(180).coerceAtMost(maxExtent)
+    private val defaultHeight = (.35f * viewportHeight).roundToInt()
+        .coerceIn(minHeight, dp(288).coerceAtMost(maxExtent))
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
     private val maxOffset = dp(112).coerceAtMost((maxExtent - minHeight).coerceAtLeast(0))
 
     fun restore(saved: SavedPlacement?): Placement {
         if (saved == null) {
             val width = dp(620).coerceAtMost(viewportWidth)
-            val height = defaultHeight.coerceAtMost(maxExtent)
-            return Placement((viewportWidth - width) / 2, width, height, 0)
+            return Placement((viewportWidth - width) / 2, width, defaultHeight, 0)
         }
         val width = (saved.width * viewportWidth).roundToInt().coerceIn(minWidth, viewportWidth)
         val height = (saved.height * viewportHeight).roundToInt().coerceIn(minHeight, maxExtent)

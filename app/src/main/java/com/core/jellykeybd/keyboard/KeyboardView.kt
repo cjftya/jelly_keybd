@@ -83,7 +83,6 @@ internal class KeyboardView(
     private var viewportWidth = 0
     private var viewportHeight = 0
     private var viewportDensity = 0f
-    private var viewHeightLimit = Int.MAX_VALUE
     private val panel = Rect()
     private val toolbar = RectF()
     private val reset = RectF()
@@ -370,11 +369,6 @@ internal class KeyboardView(
         val availableWidth = MeasureSpec.getSize(widthMeasureSpec)
         val availableHeight = (configuration.screenHeightDp * density).roundToInt()
             .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        val heightLimit = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) {
-            Int.MAX_VALUE
-        } else {
-            MeasureSpec.getSize(heightMeasureSpec)
-        }
         // The IME decor may already pad its input frame for the system bars.
         val parentView = parent as? View
         val left = (systemLeft - (parentView?.paddingLeft ?: 0)).coerceAtLeast(0)
@@ -384,7 +378,7 @@ internal class KeyboardView(
         val currentProfile = displayProfile(configuration, (effectiveWidth / density).roundToInt())
         if (profile != currentProfile || viewportWidth != effectiveWidth ||
             viewportHeight != availableHeight || viewportDensity != density ||
-            viewHeightLimit != heightLimit || navigationBottom != bottom ||
+            navigationBottom != bottom ||
             safeLeft != left || safeRight != right
         ) {
             if (grip != null) stopInput()
@@ -393,11 +387,10 @@ internal class KeyboardView(
             viewportWidth = effectiveWidth
             viewportHeight = availableHeight
             viewportDensity = density
-            viewHeightLimit = heightLimit
             navigationBottom = bottom
             safeLeft = left
             safeRight = right
-            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom, heightLimit)
+            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom)
             placement = geometry?.restore(localPlacement)
         }
         val current = checkNotNull(placement)
@@ -416,8 +409,11 @@ internal class KeyboardView(
     }
 
     private fun buildTargets() {
-        val current = placement ?: return
-        val bottom = (height - navigationBottom - current.bottom).coerceAtLeast(0)
+        val availableHeight = (height - navigationBottom).coerceAtLeast(0)
+        // A vertical drag changes the IME's measured height. Fit the drawing to that height
+        // without rebuilding the drag geometry or replacing the requested placement.
+        val current = placement?.fitHeight(availableHeight) ?: return
+        val bottom = availableHeight - current.bottom
         if (bottom == 0 || width == 0) {
             panel.setEmpty()
             targets.clear()
