@@ -22,8 +22,19 @@ class KeyboardPanelTest {
 
     @Test
     fun emojiWithVariationSelectorIsCommittedAsOneKey() {
-        val keys = emojiRows(1).flatMap { it.keys }
+        val keys = emojiGridRows(8).flatMap { it.keys }
         assertTrue(keys.any { it.action == KeyAction.TEXT && it.value == "❤️" })
+    }
+
+    @Test
+    fun emojiGridKeepsAllItemsAndNeverIncludesNavigationKeys() {
+        for (columns in 4..12) {
+            val rows = emojiGridRows(columns)
+            assertEquals(emojiCategories.flatten(), rows.flatMap { it.keys }.map { it.value })
+            assertTrue(rows.all { it.keys.size in 1..columns })
+            assertTrue(rows.flatMap { it.keys }.all { it.action == KeyAction.TEXT })
+            assertEquals(emojiCategoryLabels.indices.toList(), rows.map { it.category }.distinct())
+        }
     }
 
     @Test
