@@ -46,9 +46,24 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     private var selectionEnd = -1
     private var pendingCursor = -1
 
+    // Track only characters inserted by this IME, never pre-existing editor text.
+    private var typed = ""
+    var learningEnabled = false
+        set(value) { field = value; if (!value) typed = "" }
+    val typedWord: String get() = typed
+    fun resetLearningToken() { typed = "" }
+
+    private fun rememberEdit(previous: Int, value: String) {
+        if (!learningEnabled) return
+        if (previous > typed.length) { typed = ""; return }
+        val next = typed.dropLast(previous) + value
+        typed = if (next.length <= 96) next else ""
+    }
+
     val hasSelection: Boolean get() = selectionStart != selectionEnd
 
     fun start(info: EditorInfo?) {
+        resetLearningToken()
         engine.reset()
         qwertyEngine.reset()
         punctuationComposition = null
@@ -58,6 +73,9 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     }
 
     fun selection(connection: InputConnection?, start: Int, end: Int, composingEnd: Int) {
+        if (start != end || (end != selectionEnd && end != pendingCursor && end != composingEnd)) {
+            resetLearningToken()
+        }
         if (hasComposition && (start != end || (end != composingEnd && end != pendingCursor))) {
             finish(connection)
         }
@@ -94,22 +112,33 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         val update = qwertyEngine.backspace() ?: engine.backspace()
         when {
             update != null -> apply(connection, update, previous)
-            selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd ->
+            selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd -> {
+                resetLearningToken()
                 connection.commitText("", 1)
-            !deleteCharacter(connection) -> sendKey(connection, KeyEvent.KEYCODE_DEL)
+            }
+            else -> {
+                val cursor = if (pendingCursor >= 0) pendingCursor else selectionEnd
+                pendingCursor = if (cursor > 0) cursor - 1 else -1
+                if (deleteCharacter(connection)) {
+                    if (typed.isNotEmpty()) typed = typed.dropLast(1)
+                } else {
+                    resetLearningToken()
+                    sendKey(connection, KeyEvent.KEYCODE_DEL)
+                }
+            }
         }
     }
 
-    fun space(connection: InputConnection, finishCompositionFirst: Boolean) {
+    fun space(connection: InputConnection, finishCompositionFirst: Boolean): Boolean {
         if (punctuationComposition != null || (finishCompositionFirst && hasComposition)) {
             finish(connection)
-        } else {
-            text(connection, " ")
+            return false
         }
+        return text(connection, " ")
     }
 
-    fun punctuation(connection: InputConnection, symbols: String) {
-        if (symbols.isEmpty()) return
+    fun punctuation(connection: InputConnection, symbols: String): Boolean {
+        if (symbols.isEmpty()) return false
         val previous = punctuationComposition
         val continuing = previous?.symbols == symbols
         val index = if (previous?.symbols == symbols) (previous.index + 1) % symbols.length else 0
@@ -122,54 +151,65 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
             val symbol = symbols[index].toString()
             punctuationComposition = PunctuationComposition(symbols, index)
             pendingCursor = if (cursor < 0) -1 else cursor + if (continuing) 0 else symbol.length
-            if (!connection.setComposingText(symbol, 1)) finish(connection)
+            val success = connection.setComposingText(symbol, 1)
+            resetLearningToken()
+            if (!success) finish(connection)
+            return success
         } finally {
             connection.endBatchEdit()
         }
     }
 
-    fun text(connection: InputConnection, value: String) {
+    fun text(connection: InputConnection, value: String): Boolean {
+        val cursor = if (pendingCursor >= 0) pendingCursor else minOf(selectionStart, selectionEnd)
         finish(connection)
-        connection.commitText(value, 1)
+        pendingCursor = if (cursor < 0) -1 else cursor + value.length
+        val success = connection.commitText(value, 1)
+        if (success) rememberEdit(0, value) else resetLearningToken()
+        return success
     }
 
-    fun acceptSuggestion(connection: InputConnection, context: SuggestionContext, word: String, korean: Boolean) {
+    fun acceptSuggestion(connection: InputConnection, context: SuggestionContext, word: String, korean: Boolean): Boolean {
         connection.beginBatchEdit()
         try {
             val request = ExtractedTextRequest().apply {
                 hintMaxChars = 96
                 hintMaxLines = 1
             }
-            val extracted = connection.getExtractedText(request, 0) ?: return
-            val text = extracted.text?.toString() ?: return
+            val extracted = connection.getExtractedText(request, 0) ?: return false
+            val text = extracted.text?.toString() ?: return false
             val cursor = extracted.selectionEnd
-            if (extracted.startOffset < 0 || cursor != extracted.selectionStart || cursor !in 0..text.length) return
+            if (extracted.startOffset < 0 || cursor != extracted.selectionStart || cursor !in 0..text.length) return false
             val before = text.substring((cursor - 96).coerceAtLeast(0), cursor)
             val after = text.getOrNull(cursor)?.toString().orEmpty()
-            if (SuggestionContext.read(before, after, korean) != context) return
+            if (SuggestionContext.read(before, after, korean) != context) return false
 
             finish(connection)
             if (context.prefix.isNotEmpty()) {
                 val end = extracted.startOffset + cursor
-                if (!connection.setComposingRegion(end - context.prefix.length, end)) return
+                if (!connection.setComposingRegion(end - context.prefix.length, end)) return false
             }
             val suffix = if (after.isEmpty()) " " else ""
-            if (!connection.commitText(word + suffix, 1)) connection.finishComposingText()
+            val success = connection.commitText(word + suffix, 1)
+            resetLearningToken()
+            if (!success) connection.finishComposingText()
+            return success
         } finally {
             connection.endBatchEdit()
         }
     }
 
-    fun enter(connection: InputConnection, info: EditorInfo?) {
+    fun enter(connection: InputConnection, info: EditorInfo?): Boolean {
+        resetLearningToken()
         finish(connection)
         if (info != null && info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0) {
-            if (info.actionLabel != null && connection.performEditorAction(info.actionId)) return
+            if (info.actionLabel != null && connection.performEditorAction(info.actionId)) return true
             val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
             if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED &&
-                connection.performEditorAction(action)) return
+                connection.performEditorAction(action)) return true
         }
-        if (info?.inputType == 0) sendKey(connection, KeyEvent.KEYCODE_ENTER)
-        else connection.commitText("\n", 1)
+        if (info?.inputType == 0) { sendKey(connection, KeyEvent.KEYCODE_ENTER); return true }
+        return connection.commitText("\n", 1)
     }
 
     fun finish(connection: InputConnection?) {
@@ -191,7 +231,8 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
                 update.committed.isEmpty() -> connection.commitText("", 1)
                 else -> true
             }
-            if (!committed || !composed) finish(connection)
+            if (committed && composed) rememberEdit(previous, update.committed + update.composing)
+            else { resetLearningToken(); finish(connection) }
         } finally {
             connection.endBatchEdit()
         }

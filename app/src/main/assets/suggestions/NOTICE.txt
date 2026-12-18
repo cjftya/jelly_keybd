@@ -10,3 +10,12 @@ https://www.opensubtitles.org/
 Jelly Keyboard filters entries by script and length, removes duplicates,
 keeps up to 20,000 entries per language, and uses a tab before the count.
 These adapted word lists are distributed under CC BY-SA 4.0.
+
+Shiberu Korean Word Frequency List 2026 by Shiberu
+https://shiberu.app/korean-frequency-list (CC BY 4.0)
+Shiberu English Word Frequency List 2026 by Shiberu
+https://shiberu.app/english-frequency-list (CC BY-SA 4.0)
+Source credits and methods: ko-README.txt and en-README.txt in this directory.
+Jelly Keyboard filters and deduplicates entries, normalizes lookup keys,
+log-scales occurrence rates and retains missing legacy surface forms.
+The combined dictionary-v1.db.gz is distributed under CC BY-SA 4.0.

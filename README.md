@@ -6,6 +6,13 @@ Jelly Keyboard는 폴더블과 태블릿에서 크기를 조절할 수 있는 An
 
 Jelly Keyboard 전용 키로 서명한 설치 파일이에요. 기존 디버그판에서 처음 전환할 때는 서명이 달라 재설치가 필요해요.
 
+## 1.1.9에서 달라진 점
+
+- 2026년 Shiberu 한글·영어 빈도 사전과 기존 활용형을 결합한 읽기 전용 SQLite 사전(한글 94,679개, 영어 68,905개)을 사용해요. 추천어 검색은 백그라운드에서 인덱스로 수행해요.
+- 추천어 표시와 개인화 학습을 켜면 직접 입력 후 공백·구두점·Enter로 확정한 단어와 선택한 추천어를 별도 DB에 학습해요. 천지인에서 글자만 확정하는 첫 스페이스는 단어 학습으로 처리하지 않아요.
+- ㅋㅋㅋ·ㅎㅎ·신조어 등 자주 쓰는 표현을 사용 횟수와 최근 사용 시점 기준으로 우선 추천해요. 개인화 사전은 최대 3만 개이며 한도를 넘으면 오래되고 덜 쓰는 항목부터 정리해요.
+- 개인화 학습을 따로 끄거나 초기화할 수 있어요. 비밀번호, 민감한 입력란 및 붙여넣은 내용은 자동 학습하지 않아요. 인터넷 권한은 추가하지 않았어요.
+
 ## 1.1.8에서 달라진 점
 
 - 윗변이나 윗모서리로 높이를 조절할 때 키보드는 손가락을 따라 움직이고, 입력 중인 앱의 화면은 손을 뗄 때 최종 높이에 맞춰 조정돼요.
@@ -146,3 +153,8 @@ sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 AndroidX(Compose, DataStore, Activity, Core, CustomView)와 Kotlin 및 kotlinx.coroutines를 사용해요. Apache 2.0 라이선스 전문은 앱 설정과 [동봉 파일](app/src/main/assets/apache-2.0.txt)에서 확인할 수 있어요. Gradle Wrapper와 JUnit 4는 빌드 및 테스트에 사용해요.
 
 추천어 단어 빈도 목록은 hermitdave의 [FrequencyWords](https://github.com/hermitdave/FrequencyWords)를 가공했어요. 목록은 CC BY-SA 4.0으로 배포해요. [출처 및 변경 사항](app/src/main/assets/suggestions/NOTICE.txt)을 확인할 수 있어요.
+
+
+2026년 기본 사전: [Shiberu 한국어](https://shiberu.app/korean-frequency-list) (CC BY 4.0), [Shiberu 영어](https://shiberu.app/english-frequency-list) (CC BY-SA 4.0). 합성 SQLite 사전은 CC BY-SA 4.0으로 배포하며 [출처 및 변경 사항](app/src/main/assets/suggestions/NOTICE.txt), [한국어 원본 출처](app/src/main/assets/suggestions/ko-README.txt), [영어 원본 출처](app/src/main/assets/suggestions/en-README.txt)를 함께 제공해요.
+
+사전 재생성: 위 사이트에서 2026년 gzip TSV를 내려받아 각각 `ko.tsv.gz`, `en.tsv.gz`로 저장한 뒤 `python3 tools/build_dictionary.py <다운로드 폴더>`를 실행해요. 스크립트는 원본 SHA-256을 검증하고 인덱스를 생성해요. `python3 tools/test_dictionary.py`로 무결성과 최신 어휘, 인덱스 사용을 검사해요.
