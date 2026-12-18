@@ -15,18 +15,19 @@ class KeyboardPanelTest {
     }
 
     @Test
-    fun clipboardPageCountUsesTheNumberOfCardsThatFit() {
-        assertEquals(1, clipboardPageCount(0, 6))
-        assertEquals(1, clipboardPageCount(6, 6))
-        assertEquals(2, clipboardPageCount(7, 6))
-        assertEquals(3, clipboardPageCount(20, 8))
+    fun clipboardScrollUsesAllRowsIncludingAnIncompleteLastRow() {
+        assertEquals(0f, clipboardMaxScroll(0, 3, 100f, 200f), 0.001f)
+        assertEquals(0f, clipboardMaxScroll(6, 3, 100f, 200f), 0.001f)
+        assertEquals(100f, clipboardMaxScroll(7, 3, 100f, 200f), 0.001f)
+        assertEquals(300f, clipboardMaxScroll(20, 4, 100f, 200f), 0.001f)
     }
 
     @Test
-    fun clipboardNavigationHasNoKeyboardReturnButton() {
-        val navigation = panelNavigation(0, 2)
-        assertEquals(listOf(KeyAction.PANEL_PAGE, KeyAction.PANEL_STATUS, KeyAction.PANEL_PAGE),
-            navigation.map { it.action })
+    fun clipboardGridIncludesPartiallyVisibleRowsAndClampsToLastItem() {
+        assertEquals((0..5).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 0f).toList())
+        assertEquals((0..8).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 50f).toList())
+        assertEquals((6..9).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 200f).toList())
+        assertTrue(visibleClipboardIndices(0, 3, 100f, 200f, 0f).isEmpty())
     }
 
     @Test
