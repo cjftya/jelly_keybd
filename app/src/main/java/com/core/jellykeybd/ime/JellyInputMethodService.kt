@@ -221,6 +221,10 @@ class JellyInputMethodService : InputMethodService() {
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
         val view = keyboard ?: return
+        // The transparent space above the preview is not part of the host's IME inset.
+        val offset = view.previewInsetOffset
+        outInsets.contentTopInsets += offset
+        outInsets.visibleTopInsets += offset
         if (!view.touchBounds(touchBounds)) return
         view.getLocationInWindow(location)
         touchBounds.offset(location[0], location[1])

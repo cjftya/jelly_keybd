@@ -15,6 +15,12 @@ internal data class Placement(val left: Int, val width: Int, val height: Int, va
 
 internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE_HORIZONTAL }
 
+// Reserve drawing room once. Keep the host's inset tied to the actual pre-drag
+// height, which can be smaller than the saved height in multi-window mode.
+internal class HeightPreview(private val initialHeight: Int, val extent: Int) {
+    fun insetOffset(actualHeight: Int) = (actualHeight - initialHeight).coerceAtLeast(0)
+}
+
 internal class KeyboardGeometry(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
@@ -28,6 +34,8 @@ internal class KeyboardGeometry(
     private val defaultHeight = ((if (landscape) .35f else .39f) * viewportHeight).roundToInt()
         .coerceIn(minHeight, dp(if (landscape) 288 else 324).coerceAtMost(maxExtent))
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
+
+    fun beginHeightPreview(viewHeight: Int) = HeightPreview(viewHeight, maxExtent)
 
     fun restore(saved: SavedPlacement?): Placement {
         if (saved == null) {

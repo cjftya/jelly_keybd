@@ -99,6 +99,28 @@ class KeyboardGeometryTest {
         assertEquals(moved, geometry.restore(geometry.save(moved, saved, heightChanged = false)))
     }
 
+    @Test fun heightPreviewKeepsHostInsetStableForTopAndCornerDrags() {
+        val start = geometry.restore(null)
+        val initial = start.height + 24
+        val preview = geometry.beginHeightPreview(initial)
+        val measured = preview.extent + 24
+        assertEquals(481, preview.extent)
+        for (grip in listOf(Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT)) {
+            for (dy in listOf(-300, -20, 50, 300, 0)) {
+                val next = geometry.drag(start, grip, 0, dy)
+                assertEquals(next, next.fitHeight(preview.extent))
+                assertEquals(initial, measured - preview.insetOffset(measured))
+            }
+        }
+    }
+
+    @Test fun previewUsesActualHeightsWhenParentConstrainsTheView() {
+        val preview = geometry.beginHeightPreview(240)
+        assertEquals(0, preview.insetOffset(240))
+        assertEquals(80, preview.insetOffset(320))
+        assertEquals(0, preview.insetOffset(200))
+    }
+
     @Test fun topResizeClampsToHeightLimits() {
         val original = geometry.restore(null)
         assertEquals(original.copy(height = 180), geometry.drag(original, Grip.TOP, 0, 1000))

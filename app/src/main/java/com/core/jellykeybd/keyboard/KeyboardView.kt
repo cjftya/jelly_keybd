@@ -30,6 +30,7 @@ import androidx.customview.widget.ExploreByTouchHelper
 import com.core.jellykeybd.data.KeyboardPreferences
 import com.core.jellykeybd.data.KeyboardTheme
 import com.core.jellykeybd.geometry.Grip
+import com.core.jellykeybd.geometry.HeightPreview
 import com.core.jellykeybd.geometry.KeyboardGeometry
 import com.core.jellykeybd.geometry.Placement
 import com.core.jellykeybd.geometry.SavedPlacement
@@ -183,6 +184,9 @@ internal class KeyboardView(
     private var toolPressed = 0
     private var grip: Grip? = null
     private var dragStart: Placement? = null
+    private var heightPreview: HeightPreview? = null
+    private var previewDirty = false
+    val previewInsetOffset: Int get() = heightPreview?.insetOffset(height) ?: 0
     private var downX = 0f
     private var downY = 0f
     private var pointer = MotionEvent.INVALID_POINTER_ID
@@ -544,7 +548,7 @@ internal class KeyboardView(
             placement = geometry?.restore(localPlacement)
         }
         val current = checkNotNull(placement)
-        val desired = current.height + current.bottom + navigationBottom
+        val desired = (heightPreview?.extent ?: (current.height + current.bottom)) + navigationBottom
         setMeasuredDimension(availableWidth, resolveSize(desired, heightMeasureSpec))
     }
 
@@ -562,8 +566,8 @@ internal class KeyboardView(
         quickPaste.setEmpty()
         quickClose.setEmpty()
         val availableHeight = (height - navigationBottom).coerceAtLeast(0)
-        // A vertical drag changes the IME's measured height. Fit the drawing to that height
-        // without rebuilding the drag geometry or replacing the requested placement.
+        previewDirty = false
+        // Keep the requested size independent of any parent height constraint.
         val current = placement?.fitHeight(availableHeight) ?: return
         val bottom = availableHeight - current.bottom
         if (bottom == 0 || width == 0) {
@@ -1121,6 +1125,8 @@ internal class KeyboardView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        // Several MOVE samples can arrive before a frame. Lay out only the last sample.
+        if (previewDirty) buildTargets()
         if (panel.isEmpty) return
         val elapsed = SystemClock.uptimeMillis() - panelFadeStart
         if (panelFadeStart > 0L && elapsed in 0L..119L &&
@@ -1726,7 +1732,11 @@ internal class KeyboardView(
                     if (next != null && placement != next) {
                         val changedHeight = placement?.let { it.height + it.bottom } != next.height + next.bottom
                         placement = next
-                        if (changedHeight) requestLayout() else buildTargets()
+                        if (changedHeight && heightPreview == null) {
+                            heightPreview = checkNotNull(geometry).beginHeightPreview(height)
+                            requestLayout()
+                        }
+                        if (heightPreview != null) previewDirty = true else buildTargets()
                         invalidate()
                     }
                 } else if (targets.getOrNull(pressed)?.let { !insideTarget(it, x, y) } == true) {
@@ -1761,8 +1771,8 @@ internal class KeyboardView(
                     localPlacement = geometry?.save(current, localPlacement, heightChanged = current.height != dragStart?.height)
                     dragStart = null
                     onPlacement(profile, localPlacement, preferences.resetGeneration)
-                    // Refresh the IME touchable region even for a move with unchanged height.
-                    requestLayout()
+                    // stopInput collapses a height preview. Width-only moves need a region update.
+                    if (heightPreview == null) requestLayout()
                 } else if (grip != null) {
                     // A resize/move gesture must never activate a toolbar item on release.
                 } else if (toolPressed != 0 && toolPressed == toolbarActionAt(x, y)) {
@@ -2027,10 +2037,13 @@ internal class KeyboardView(
         clipScroller.forceFinished(true)
         finishClipTouch()
         val start = dragStart
-        if (grip != null && start != null && placement != start) {
-            placement = start
-            requestLayout()
-        }
+        val restore = grip != null && start != null && placement != start
+        if (restore) placement = start
+        // Also collapse the preview after a round trip back to the starting height.
+        val collapse = heightPreview != null
+        heightPreview = null
+        previewDirty = false
+        if (restore || collapse) requestLayout()
         clipboardPress.cancel()
         clearTypingLongPress()
         gestures.clear()
