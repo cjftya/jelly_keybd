@@ -20,6 +20,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.VelocityTracker
+import android.widget.OverScroller
 import android.view.WindowInsets
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
@@ -54,7 +56,8 @@ internal class KeyboardView(
         val bounds: RectF,
         val key: Key,
         val clip: ClipboardContent? = null,
-        val preview: StaticLayout? = null
+        val preview: StaticLayout? = null,
+        val emojiDrawBounds: RectF? = null
     )
 
     private data class Colors(
@@ -119,6 +122,20 @@ internal class KeyboardView(
     private var rows = keyboardRows(KeyboardMode(), ShiftState.OFF, "↵")
     private var activePanel: KeyboardPanel? = null
     private var panelPage = 0
+    private val emojiGrid = RectF()
+    private val emojiScroller = OverScroller(context)
+    private var emojiScroll = 0f
+    private var emojiMaxScroll = 0f
+    private var emojiRowHeight = 1f
+    private var gridRows = emptyList<EmojiGridRow>()
+    private var emojiColumns = 8
+    private var emojiVelocity: VelocityTracker? = null
+    private var emojiPointer = MotionEvent.INVALID_POINTER_ID
+    private var emojiDownY = 0f
+    private var emojiDownX = 0f
+    private var emojiLastY = 0f
+    private var emojiDragging = false
+    private var emojiTap: Key? = null
     private var clipboardSnapshot = ClipboardSnapshot()
     private val clips get() = clipboardSnapshot.items
     private val selectedClips = mutableSetOf<ClipboardContent>()
@@ -226,7 +243,8 @@ internal class KeyboardView(
                     KeyAction.SUGGESTION_TOOLS -> if (showingSuggestions) "도구 모음 표시" else "추천어 표시"
                     KeyAction.NEXT_SYMBOL_PAGE -> "기호 페이지 ${target.key.label}, 다음 페이지"
                     KeyAction.PUNCTUATION -> "빠른 구두점"
-                    KeyAction.PANEL_PAGE -> if (target.key.value == "-1") "이전 페이지" else "다음 페이지"
+                    KeyAction.PANEL_PAGE -> if (activePanel == KeyboardPanel.EMOJI) target.key.label
+                        else if (target.key.value == "-1") "이전 페이지" else "다음 페이지"
                     KeyAction.CLOSE_PANEL -> "키보드로 돌아가기"
                     KeyAction.CLIPBOARD_SELECT_ALL -> if (allClipsSelected) "전체 선택 해제" else "전체 선택"
                     KeyAction.CLIPBOARD_CANCEL_SELECTION -> "선택 모드 닫기"
@@ -248,8 +266,14 @@ internal class KeyboardView(
             node.isSelected = (id == EMOJI_ID && activePanel == KeyboardPanel.EMOJI) ||
                 (id == CLIPBOARD_ID && activePanel == KeyboardPanel.CLIPBOARD) ||
                 (target?.key?.action == KeyAction.CLIPBOARD_SELECT_ALL && allClipsSelected) ||
-                selectedClips.contains(target?.clip)
+                selectedClips.contains(target?.clip) ||
+                (activePanel == KeyboardPanel.EMOJI && target?.key?.action == KeyAction.PANEL_PAGE &&
+                    target.key.value.toIntOrNull() == currentEmojiCategory())
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            if (target?.emojiDrawBounds != null) {
+                if (emojiScroll < emojiMaxScroll) node.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD)
+                if (emojiScroll > 0f) node.addAction(AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD)
+            }
             if (target?.clip != null) {
                 node.isLongClickable = true
                 node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(
@@ -273,6 +297,14 @@ internal class KeyboardView(
                     val alternate = target.key.alternate ?: return false
                     onKey(Key(alternate))
                 }
+                return true
+            }
+            if (activePanel == KeyboardPanel.EMOJI && (
+                    action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD ||
+                        action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD)) {
+                emojiScroller.forceFinished(true)
+                val delta = if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD) emojiGrid.height() else -emojiGrid.height()
+                scrollEmojiTo(emojiScroll + delta)
                 return true
             }
             if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
@@ -348,6 +380,7 @@ internal class KeyboardView(
         resetClipSelection()
         clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
+        emojiScroll = 0f
         activePanel = panel
         stopInput()
         buildTargets()
@@ -466,6 +499,7 @@ internal class KeyboardView(
         // The move handle takes the remaining space between the two groups of buttons.
         move.set(clipboard.right, buttonTop, reset.left, toolbar.bottom)
         targets.clear()
+        emojiGrid.setEmpty()
         backdrop = emptyList()
         if (clipboardOpen) {
             listOf(emoji, clipboard, settings, picker, reset, move).forEach { it.setEmpty() }
@@ -483,8 +517,10 @@ internal class KeyboardView(
                     Key("삭제", KeyAction.CLIPBOARD_CONFIRM_DELETE)
                 ))), actionsTop, bottom - actionsTop)
             }
+        } else if (activePanel == KeyboardPanel.EMOJI) {
+            buildEmojiTargets()
         } else {
-            val visibleRows = if (activePanel == KeyboardPanel.EMOJI) emojiRows(panelPage) else rows
+            val visibleRows = rows
             val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
@@ -505,6 +541,172 @@ internal class KeyboardView(
             }
         }
         accessibility.invalidateRoot()
+    }
+
+    private fun currentEmojiCategory(): Int {
+        if (emojiMaxScroll > 0f && emojiScroll >= emojiMaxScroll - dp(1f)) return gridRows.lastOrNull()?.category ?: 0
+        return gridRows.getOrNull((emojiScroll / emojiRowHeight).toInt())?.category ?: 0
+    }
+
+    private fun buildEmojiTargets() {
+        val bottom = (panel.bottom - dp(4f)).coerceAtLeast(toolbar.bottom)
+        val categoryBottom = minOf(bottom, toolbar.bottom + dp(34f))
+        val categoryWidth = toolbar.width() / emojiCategoryLabels.size
+        emojiCategoryLabels.forEachIndexed { index, name ->
+            val left = toolbar.left + categoryWidth * index
+            targets.add(Target(RectF(left, toolbar.bottom, left + categoryWidth, categoryBottom),
+                Key(name, KeyAction.PANEL_PAGE, index.toString())))
+        }
+        emojiGrid.set(toolbar.left, categoryBottom, toolbar.right, bottom)
+        emojiColumns = (emojiGrid.width() / dp(43f)).toInt().coerceIn(4, 12)
+        gridRows = emojiGridRows(emojiColumns)
+        val cellWidth = emojiGrid.width() / emojiColumns
+        emojiRowHeight = minOf(dp(48f), cellWidth).coerceAtLeast(dp(32f))
+        emojiMaxScroll = (gridRows.size * emojiRowHeight - emojiGrid.height()).coerceAtLeast(0f)
+        emojiScroll = emojiScroll.coerceIn(0f, emojiMaxScroll)
+        if (emojiGrid.isEmpty) return
+        val firstRow = (emojiScroll / emojiRowHeight).toInt()
+        val lastRow = kotlin.math.ceil((emojiScroll + emojiGrid.height()) / emojiRowHeight).toInt()
+            .coerceAtMost(gridRows.size)
+        for (rowIndex in firstRow until lastRow) {
+            val y = emojiGrid.top + rowIndex * emojiRowHeight - emojiScroll
+            gridRows[rowIndex].keys.forEachIndexed { column, key ->
+                val x = emojiGrid.left + column * cellWidth
+                val draw = RectF(x, y, x + cellWidth, y + emojiRowHeight)
+                val hit = RectF(draw)
+                if (hit.intersect(emojiGrid)) targets.add(Target(hit, key, emojiDrawBounds = draw))
+            }
+        }
+    }
+
+    private fun scrollEmojiTo(value: Float) {
+        val next = value.coerceIn(0f, emojiMaxScroll)
+        if (next == emojiScroll) return
+        emojiScroll = next
+        buildTargets()
+        invalidate()
+    }
+
+    override fun computeScroll() {
+        super.computeScroll()
+        if (activePanel == KeyboardPanel.EMOJI && emojiScroller.computeScrollOffset()) {
+            scrollEmojiTo(emojiScroller.currY.toFloat())
+            postInvalidateOnAnimation()
+        }
+    }
+
+    private fun drawEmojiPanel(canvas: Canvas, colors: Colors) {
+        val category = currentEmojiCategory()
+        targets.filter { it.key.action == KeyAction.PANEL_PAGE }.forEach { target ->
+            val selected = target.key.value.toIntOrNull() == category
+            if (selected) {
+                scratch.set(target.bounds)
+                scratch.inset(dp(3f), dp(4f))
+                paint.color = colors.active
+                canvas.drawRoundRect(scratch, dp(10f), dp(10f), paint)
+            }
+            label(canvas, target.key.label, target.bounds,
+                if (selected) colors.accent else colors.secondaryText, dp(12f))
+        }
+        paint.color = colors.utility
+        canvas.drawRect(emojiGrid.left, emojiGrid.top - dp(1f), emojiGrid.right, emojiGrid.top, paint)
+        val saved = canvas.save()
+        canvas.clipRect(emojiGrid)
+        targets.forEach { target ->
+            val bounds = target.emojiDrawBounds ?: return@forEach
+            if (emojiTap == target.key && !emojiDragging) {
+                scratch.set(bounds)
+                scratch.inset(dp(4f), dp(4f))
+                paint.color = colors.active
+                canvas.drawRoundRect(scratch, dp(10f), dp(10f), paint)
+            }
+            label(canvas, target.key.label, bounds, colors.text, minOf(dp(27f), bounds.height() * .67f))
+        }
+        if (emojiMaxScroll > 0f) {
+            val track = emojiGrid.height()
+            val thumb = (track * track / (track + emojiMaxScroll)).coerceAtLeast(minOf(dp(18f), track))
+            val y = emojiGrid.top + (track - thumb) * emojiScroll / emojiMaxScroll
+            paint.color = colors.grip
+            canvas.drawRoundRect(emojiGrid.right - dp(2f), y, emojiGrid.right, y + thumb, dp(1f), dp(1f), paint)
+        }
+        canvas.restoreToCount(saved)
+    }
+
+    private fun finishEmojiTouch() {
+        emojiVelocity?.recycle()
+        emojiVelocity = null
+        emojiPointer = MotionEvent.INVALID_POINTER_ID
+        emojiTap = null
+        emojiDragging = false
+        invalidate()
+    }
+
+    private fun handleEmojiTouch(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (activePanel != KeyboardPanel.EMOJI) return false
+            val wasFlinging = !emojiScroller.isFinished
+            emojiScroller.forceFinished(true)
+            if (!emojiGrid.contains(event.x, event.y)) return false
+            finishEmojiTouch()
+            emojiPointer = event.getPointerId(0)
+            emojiDownX = event.x
+            emojiDownY = event.y
+            emojiLastY = event.y
+            emojiDragging = wasFlinging
+            emojiTap = if (wasFlinging) null else targets.firstOrNull {
+                it.emojiDrawBounds != null && it.bounds.contains(event.x, event.y)
+            }?.key
+            emojiVelocity = VelocityTracker.obtain().also { it.addMovement(event) }
+            invalidate()
+            return true
+        }
+        if (emojiPointer == MotionEvent.INVALID_POINTER_ID) return false
+        emojiVelocity?.addMovement(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                val index = event.findPointerIndex(emojiPointer)
+                if (index < 0) { finishEmojiTouch(); return true }
+                val y = event.getY(index)
+                val x = event.getX(index)
+                if (!emojiDragging && (kotlin.math.abs(y - emojiDownY) > touchSlop ||
+                        kotlin.math.abs(x - emojiDownX) > touchSlop)) {
+                    emojiDragging = true
+                    emojiTap = null
+                }
+                if (emojiDragging) scrollEmojiTo(emojiScroll + emojiLastY - y)
+                emojiLastY = y
+                invalidate()
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                emojiTap = null
+                emojiDragging = true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                if (event.getPointerId(index) != emojiPointer) return true
+                val key = emojiTap
+                val matches = targets.any { it.emojiDrawBounds != null && it.key == key &&
+                    it.bounds.contains(event.getX(index), event.getY(index)) }
+                if (!event.isCanceledPointerUp()) {
+                    if (!emojiDragging && key != null && matches) {
+                        haptic()
+                        onKey(key)
+                    } else if (emojiDragging && emojiMaxScroll > 0f) {
+                        val config = ViewConfiguration.get(context)
+                        emojiVelocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
+                        val velocity = -(emojiVelocity?.getYVelocity(emojiPointer) ?: 0f)
+                        if (kotlin.math.abs(velocity) >= config.scaledMinimumFlingVelocity) {
+                            emojiScroller.fling(0, emojiScroll.roundToInt(), 0, velocity.roundToInt(),
+                                0, 0, 0, emojiMaxScroll.roundToInt())
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                }
+                finishEmojiTouch()
+            }
+            MotionEvent.ACTION_CANCEL -> finishEmojiTouch()
+        }
+        return true
     }
 
     private fun addRows(visibleRows: List<KeyRow>, top: Float, heightUnit: Float) {
@@ -682,6 +884,10 @@ internal class KeyboardView(
                     label(canvas, target.key.label, target.bounds, color, dp(16f))
                 }
             }
+            return
+        }
+        if (activePanel == KeyboardPanel.EMOJI) {
+            drawEmojiPanel(canvas, colors)
             return
         }
         val now = SystemClock.uptimeMillis()
@@ -1042,6 +1248,7 @@ internal class KeyboardView(
         accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (handleEmojiTouch(event)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!panel.contains(event.x.toInt(), event.y.toInt())) return false
@@ -1286,11 +1493,17 @@ internal class KeyboardView(
                 return
             }
             KeyAction.PANEL_PAGE -> {
-                val pages = when (activePanel) {
-                    KeyboardPanel.CLIPBOARD -> clipboardPageCount(clips.size, clipboardPageSize)
-                    KeyboardPanel.EMOJI -> emojiPageCount
-                    null -> return
+                if (activePanel == KeyboardPanel.EMOJI) {
+                    val category = target.key.value.toIntOrNull() ?: return
+                    val row = gridRows.indexOfFirst { it.category == category }
+                    if (row >= 0) {
+                        emojiScroller.forceFinished(true)
+                        scrollEmojiTo(row * emojiRowHeight)
+                    }
+                    return
                 }
+                if (activePanel != KeyboardPanel.CLIPBOARD) return
+                val pages = clipboardPageCount(clips.size, clipboardPageSize)
                 panelPage = (panelPage + target.key.value.toInt()).mod(pages)
                 buildTargets()
                 invalidate()
@@ -1404,6 +1617,8 @@ internal class KeyboardView(
     }
 
     fun stopInput() {
+        emojiScroller.forceFinished(true)
+        finishEmojiTouch()
         val start = dragStart
         if (grip != null && start != null && placement != start) {
             placement = start

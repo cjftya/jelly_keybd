@@ -2,7 +2,7 @@ package com.core.jellykeybd.keyboard
 
 internal enum class KeyboardPanel { EMOJI, CLIPBOARD }
 
-private val emojiPages = listOf(
+internal val emojiCategories = listOf(
     "😀 😃 😄 😁 😆 😅 😂 🤣 😊 🙂 🙃 😉 😍 🥰 😘 😋 😎 🤔 😌 😴 🥹 😭 😤 😮 😱 😇 🤩 🥳 😏 😬",
     "👍 👎 👏 🙌 🤝 🙏 ✌️ 👋 💪 👌 🤞 🫶 👀 ❤️ 🧡 💛 💚 💙 💜 🤍 🖤 💕 💖 💔 ✨ ⭐ 🔥 💯 🎉 🎁",
     "🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🐸 🐵 🐔 🐧 🐥 🦆 🦉 🐝 🦋 🐢 🐬 🐳 🐙 🐟 🌱 🌿 🍀 🌷 🌻 🌙 ☀️",
@@ -10,13 +10,14 @@ private val emojiPages = listOf(
     "🚗 🚕 🚌 🚲 🚆 ✈️ 🚀 🏠 🏔️ 🏖️ ⛺ 🌈 ☁️ ❄️ ⚡ 🎵 🎧 🎮 🎬 📷 📚 💡 💻 📱 ⚽ 🏀 🏆 ✅ ❌ 💬"
 ).map { it.split(' ') }
 
-internal fun emojiRows(page: Int): List<KeyRow> {
-    val items = emojiPages[page].chunked(6).map { row -> KeyRow(row.map { Key(it) }) }
-    return items + KeyRow(listOf(Key("키보드", KeyAction.CLOSE_PANEL, weight = 1.5f)) +
-        panelNavigation(page, emojiPages.size))
-}
+internal val emojiCategoryLabels = listOf("표정", "손·하트", "자연", "음식", "일상")
 
-internal val emojiPageCount: Int get() = emojiPages.size
+internal data class EmojiGridRow(val category: Int, val keys: List<Key>)
+
+internal fun emojiGridRows(columns: Int): List<EmojiGridRow> =
+    emojiCategories.flatMapIndexed { category, items ->
+        items.chunked(columns).map { row -> EmojiGridRow(category, row.map { Key(it) }) }
+    }
 
 internal fun clipboardPageCount(clipCount: Int, pageSize: Int): Int =
     ((clipCount + pageSize - 1) / pageSize).coerceAtLeast(1)
