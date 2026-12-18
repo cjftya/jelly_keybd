@@ -56,6 +56,7 @@ class JellyInputMethodService : InputMethodService() {
         if (info == null || clipboardAllowed(info)) clipboardHistory.capture()
     }
     private var keyboard: KeyboardView? = null
+    private var pendingQuickClip: ClipboardContent? = null
     private var preferredLanguage = Board.KOREAN
     private val mode = KeyboardMode()
     private val shift = KeyboardShift()
@@ -77,7 +78,19 @@ class JellyInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         clipboard = getSystemService(ClipboardManager::class.java)
-        clipboardHistory = ClipboardHistory(this, clipboard, scope, { keyboard?.updateClipboard(it) }) { keyboard?.showQuickClip(it) }
+        clipboardHistory = ClipboardHistory(this, clipboard, scope, { snapshot ->
+            if (pendingQuickClip?.let { it !in snapshot.items } == true) pendingQuickClip = null
+            keyboard?.updateClipboard(snapshot)
+        }) { item ->
+            if (item == null) {
+                pendingQuickClip = null
+                keyboard?.showQuickClip(null)
+            } else if (inputViewActive && keyboard != null) {
+                keyboard?.showQuickClip(item)
+            } else {
+                pendingQuickClip = item
+            }
+        }
         clipboard.addPrimaryClipChangedListener(clipboardListener)
         repository = PreferencesRepository(this)
         scope.launch {
@@ -161,6 +174,8 @@ class JellyInputMethodService : InputMethodService() {
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(attribute, restarting)
         inputViewActive = true
+        if (clipboardAllowed(attribute)) pendingQuickClip?.let { keyboard?.showQuickClip(it) }
+        pendingQuickClip = null
         refreshSuggestions()
         if (clipboardAllowed(attribute)) clipboardHistory.capture(retryImages = true)
         updateScreenshotObserver()
