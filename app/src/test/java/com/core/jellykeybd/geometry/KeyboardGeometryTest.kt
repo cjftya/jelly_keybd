@@ -1,7 +1,6 @@
 package com.core.jellykeybd.geometry
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardGeometryTest {
@@ -33,15 +32,14 @@ class KeyboardGeometryTest {
         assertEquals(second, geometry.restore(geometry.save(second)))
     }
 
-    @Test fun movingUpUsesAvailableSpaceWithoutChangingSavedOffset() {
+    @Test fun topGripChangesOnlyHeightAndKeepsBottomAnchored() {
         val original = geometry.restore(null)
-        val moved = geometry.drag(original, Grip.MOVE, 0, -40)
-        val limited = moved.fitHeight(original.height + 10)
+        val taller = geometry.drag(original, Grip.TOP, 80, -40)
+        val shorter = geometry.drag(taller, Grip.TOP, -70, 60)
 
-        assertEquals(original.height, limited.height)
-        assertEquals(10, limited.bottom)
-        assertEquals(40, moved.fitHeight(original.height + 40).bottom)
-        assertEquals(moved, geometry.restore(geometry.save(moved)))
+        assertEquals(original.copy(height = original.height + 40), taller)
+        assertEquals(original.copy(height = original.height - 20), shorter)
+        assertEquals(taller, geometry.restore(geometry.save(taller)))
     }
 
     @Test fun savedHeightRecoversAfterTemporarySpaceConstraint() {
@@ -54,12 +52,16 @@ class KeyboardGeometryTest {
         assertEquals(original, geometry.restore(saved).fitHeight(500))
     }
 
-    @Test fun movementClampsToScreenAndRoundTripsByRatio() {
-        val initial = geometry.restore(null)
-        val moved = geometry.drag(initial, Grip.MOVE, -1000, -1000)
-        assertEquals(0, moved.left)
-        assertTrue(moved.bottom in 1..112)
-        assertEquals(initial.height, moved.height)
-        assertEquals(moved, geometry.restore(geometry.save(moved)))
+    @Test fun legacyVerticalOffsetIsIgnoredAndNotSavedAgain() {
+        val original = geometry.restore(null)
+        val legacy = geometry.save(original).copy(bottom = .12f)
+        assertEquals(original, geometry.restore(legacy))
+        assertEquals(0f, geometry.save(original).bottom, 0f)
+    }
+
+    @Test fun topResizeClampsToHeightLimits() {
+        val original = geometry.restore(null)
+        assertEquals(original.copy(height = 180), geometry.drag(original, Grip.TOP, 0, 1000))
+        assertEquals(original.copy(height = 481), geometry.drag(original, Grip.TOP, 0, -1000))
     }
 }
