@@ -406,7 +406,7 @@ internal class KeyboardView(
     }
 
     fun updateClipboard(snapshot: ClipboardSnapshot) {
-        if (quickClip != null && quickClip !in snapshot.items) dismissQuickClip()
+        if (quickClip?.let { it !in snapshot.items } == true) dismissQuickClip()
         if (activePanel != KeyboardPanel.CLIPBOARD) return
         if (clipboardSnapshot != snapshot) {
             clipboardSnapshot = snapshot
@@ -428,6 +428,7 @@ internal class KeyboardView(
         if (panel == KeyboardPanel.CLIPBOARD && !clipboardAvailable) return
         if (panel == KeyboardPanel.CLIPBOARD) dismissQuickClip()
         resetClipSelection()
+        activePanel = panel
         clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
         emojiScroll = 0f
@@ -1349,7 +1350,12 @@ internal class KeyboardView(
         val icon = RectF(bubble.left + dp(5f), bubble.centerY() - iconSide / 2,
             bubble.left + dp(5f) + iconSide, bubble.centerY() + iconSide / 2)
         if (item is ClipboardContent.Image) {
-            canvas.drawBitmap(item.thumbnail, null, icon, imagePaint)
+            val bitmap = item.thumbnail
+            val scale = minOf(icon.width() / bitmap.width, icon.height() / bitmap.height)
+            val w = bitmap.width * scale / 2f
+            val h = bitmap.height * scale / 2f
+            val fit = RectF(icon.centerX() - w, icon.centerY() - h, icon.centerX() + w, icon.centerY() + h)
+            canvas.drawBitmap(bitmap, null, fit, imagePaint)
         } else {
             drawToolbarButton(canvas, icon, ToolbarIcon.CLIPBOARD, colors)
         }
