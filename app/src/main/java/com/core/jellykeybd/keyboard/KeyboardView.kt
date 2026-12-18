@@ -494,7 +494,7 @@ internal class KeyboardView(
         }
         panel.set(current.left + safeLeft, (bottom - current.height).coerceAtLeast(0),
             current.left + safeLeft + current.width, bottom)
-        val edge = dp(12f)
+        val edge = dp(10f)
         val toolHeight = if (activePanel == KeyboardPanel.CLIPBOARD) dp(44f) else dp(36f)
         // Reserve the top edge exclusively for resizing, even when suggestions or panels are open.
         val toolbarTop = minOf(panel.bottom.toFloat(), panel.top + dp(12f))
@@ -1045,7 +1045,7 @@ internal class KeyboardView(
                 -1
             }
             scratch.set(target.bounds)
-            scratch.inset(dp(2f), dp(2f))
+            scratch.inset(dp(3f), dp(3f))
             if (action != KeyAction.PANEL_STATUS) {
                 val radius = minOf(dp(11f), scratch.width() * .34f, scratch.height() * .34f)
                 val depth = dp(.9f) * (1f - compression)
@@ -1065,7 +1065,7 @@ internal class KeyboardView(
                     paint.style = Paint.Style.FILL
                 }
             }
-            val size = if (primary) dp(21f) else dp(16f)
+            val size = if (primary) dp(23f) else dp(18f)
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
             if (action == KeyAction.SHIFT || action == KeyAction.DELETE ||
                 (action == KeyAction.ENTER && target.key.label == "↵")) {
@@ -1085,7 +1085,7 @@ internal class KeyboardView(
     }
 
     private fun drawKeyIcon(canvas: Canvas, action: KeyAction, bounds: RectF, color: Int) {
-        val side = minOf(dp(24f) * preferences.fontScale, bounds.width() * .78f, bounds.height() * .72f)
+        val side = minOf(dp(26f) * preferences.fontScale, bounds.width() * .78f, bounds.height() * .72f)
         val checkpoint = canvas.save()
         canvas.translate(bounds.centerX(), bounds.centerY())
         canvas.scale(side / 24f, side / 24f)
@@ -1367,7 +1367,7 @@ internal class KeyboardView(
                 pointer = event.getPointerId(0)
                 downX = event.rawX
                 downY = event.rawY
-                val edge = dp(12f)
+                val edge = dp(10f)
                 val top = event.y < toolbar.top
                 toolPressed = toolbarActionAt(event.x, event.y)
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
