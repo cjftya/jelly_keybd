@@ -575,7 +575,7 @@ internal class KeyboardView(
             current.left + safeLeft + current.width, bottom)
         val edge = dp(10f)
         val toolHeight = if (activePanel == KeyboardPanel.CLIPBOARD) dp(44f) else dp(36f)
-        // Reserve the top edge exclusively for resizing, even when suggestions or panels are open.
+        // Keep the size handles above the toolbar content, including suggestions and panels.
         val toolbarTop = minOf(panel.bottom.toFloat(), panel.top + dp(12f))
         toolbar.set(panel.left + edge, toolbarTop, panel.right - edge,
             minOf(panel.bottom.toFloat(), panel.top + toolHeight + dp(6f)))
@@ -1159,7 +1159,7 @@ internal class KeyboardView(
         val handleRadius = minOf(dp(14f), panel.width() / 2f)
         canvas.drawRoundRect(center - handleRadius, handleY - dp(1f),
             center + handleRadius, handleY + dp(1f), dp(1f), dp(1f), paint)
-        paint.color = if (grip != null && grip != Grip.TOP) accent else colors.grip
+        paint.color = if (grip != null && grip != Grip.TOP && grip != Grip.MOVE_HORIZONTAL) accent else colors.grip
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
         if (activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
@@ -1660,12 +1660,19 @@ internal class KeyboardView(
                 pressedSuggestion = targets.getOrNull(pressed)?.key?.takeIf {
                     it.action == KeyAction.SUGGESTION || it.action == KeyAction.SUGGESTION_TOOLS
                 }
+                // Only the visible center handle resizes height. The unused toolbar center
+                // can move the keyboard without changing its size or bottom anchor.
+                val centerHandle = top && kotlin.math.abs(event.x - panel.exactCenterX()) <= dp(24f)
+                val emptyToolbar = activePanel == null && !showingSuggestions && !showingQuickClip &&
+                    event.x >= (if (clipboardAvailable) clipboard.right else emoji.right) &&
+                    event.x < reset.left && event.y < toolbar.bottom
                 grip = when {
                     confirmingClipDeletion -> null
                     event.x < panel.left + edge -> if (top) Grip.TOP_LEFT else Grip.LEFT
                     event.x > panel.right - edge -> if (top) Grip.TOP_RIGHT else Grip.RIGHT
                     toolPressed != 0 || pressed >= 0 -> null
-                    top -> Grip.TOP
+                    centerHandle -> Grip.TOP
+                    emptyToolbar -> Grip.MOVE_HORIZONTAL
                     else -> null
                 }
                 dragStart = placement
@@ -1711,7 +1718,10 @@ internal class KeyboardView(
                 if (action != null && start != null) {
                     val dx = event.rawX - event.x + x - downX
                     val dy = event.rawY - event.y + y - downY
-                    if (placement == start && dx * dx + dy * dy <= touchSlop * touchSlop) return true
+                    if (placement == start) {
+                        val distanceSquared = if (action == Grip.MOVE_HORIZONTAL) dx * dx else dx * dx + dy * dy
+                        if (distanceSquared <= touchSlop * touchSlop) return true
+                    }
                     val next = geometry?.drag(start, action, dx.roundToInt(), dy.roundToInt())
                     if (next != null && placement != next) {
                         val changedHeight = placement?.let { it.height + it.bottom } != next.height + next.bottom
@@ -1745,12 +1755,16 @@ internal class KeyboardView(
                 val target = targets.getOrNull(pressed)?.takeIf {
                     insideTarget(it, x, y) && (pressedSuggestion == null || pressedSuggestion == it.key)
                 }
-                val resized = placement != dragStart && grip != null
-                if (resized) {
+                val placementChanged = placement != dragStart && grip != null
+                if (placementChanged) {
                     val current = checkNotNull(placement)
                     localPlacement = geometry?.save(current, localPlacement, heightChanged = current.height != dragStart?.height)
                     dragStart = null
                     onPlacement(profile, localPlacement, preferences.resetGeneration)
+                    // Refresh the IME touchable region even for a move with unchanged height.
+                    requestLayout()
+                } else if (grip != null) {
+                    // A resize/move gesture must never activate a toolbar item on release.
                 } else if (toolPressed != 0 && toolPressed == toolbarActionAt(x, y)) {
                     haptic()
                     when (toolPressed) {

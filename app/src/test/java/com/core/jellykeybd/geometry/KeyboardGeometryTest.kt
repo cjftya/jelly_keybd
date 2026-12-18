@@ -74,6 +74,31 @@ class KeyboardGeometryTest {
         assertEquals(0f, geometry.save(original).bottom, 0f)
     }
 
+    @Test fun emptyToolbarDragMovesOnlyHorizontallyAndPersists() {
+        val original = geometry.restore(null)
+        val moved = geometry.drag(original, Grip.MOVE_HORIZONTAL, 52, -120)
+        assertEquals(original.copy(left = original.left + 52), moved)
+        assertEquals(moved, geometry.restore(geometry.save(moved, heightChanged = false)))
+        assertEquals(original, geometry.drag(original, Grip.MOVE_HORIZONTAL, 0, 100))
+    }
+
+    @Test fun horizontalMoveClampsBothEdgesAndKeepsFullWidthKeyboardFixed() {
+        val original = geometry.restore(null)
+        assertEquals(original.copy(left = 0), geometry.drag(original, Grip.MOVE_HORIZONTAL, -1000, 100))
+        assertEquals(original.copy(left = 900 - original.width),
+            geometry.drag(original, Grip.MOVE_HORIZONTAL, 1000, -100))
+        val full = original.copy(left = 0, width = 900)
+        assertEquals(full, geometry.drag(full, Grip.MOVE_HORIZONTAL, 500, 100))
+    }
+
+    @Test fun horizontalMovePreservesPreviouslySavedHeight() {
+        val original = geometry.drag(geometry.restore(null), Grip.TOP, 0, -75)
+        val saved = geometry.save(original)
+        val moved = geometry.drag(original, Grip.MOVE_HORIZONTAL, -50, 90)
+        assertEquals(saved.height, geometry.save(moved, saved, heightChanged = false).height, 0f)
+        assertEquals(moved, geometry.restore(geometry.save(moved, saved, heightChanged = false)))
+    }
+
     @Test fun topResizeClampsToHeightLimits() {
         val original = geometry.restore(null)
         assertEquals(original.copy(height = 180), geometry.drag(original, Grip.TOP, 0, 1000))

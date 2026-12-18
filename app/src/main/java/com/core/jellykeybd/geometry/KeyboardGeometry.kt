@@ -13,7 +13,7 @@ internal data class Placement(val left: Int, val width: Int, val height: Int, va
     }
 }
 
-internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT }
+internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE_HORIZONTAL }
 
 internal class KeyboardGeometry(
     private val viewportWidth: Int,
@@ -52,6 +52,9 @@ internal class KeyboardGeometry(
     }
 
     fun drag(start: Placement, grip: Grip, dx: Int, dy: Int): Placement {
+        if (grip == Grip.MOVE_HORIZONTAL) {
+            return start.copy(left = (start.left + dx).coerceIn(0, viewportWidth - start.width), bottom = 0)
+        }
         val right = start.left + start.width
         val left = when (grip) {
             Grip.LEFT, Grip.TOP_LEFT -> (start.left + dx).coerceIn(0, right - minWidth)
