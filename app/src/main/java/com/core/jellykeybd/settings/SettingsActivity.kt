@@ -1,6 +1,9 @@
 package com.core.jellykeybd.settings
 
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.core.jellykeybd.ime.ScreenshotClips
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -74,6 +77,9 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             val preferences by repository.values.collectAsState(KeyboardPreferences())
             val scope = rememberCoroutineScope()
+            val screenshotPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                scope.launch { repository.screenshotClips(ScreenshotClips.hasFullAccess(this@SettingsActivity)) }
+            }
             var sample by remember { mutableStateOf("") }
             var license by remember { mutableStateOf<String?>(null) }
             var fontScale by remember(preferences.fontScale) { mutableFloatStateOf(preferences.fontScale) }
@@ -112,6 +118,23 @@ class SettingsActivity : ComponentActivity() {
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Text("추천어 표시")
                                 Switch(preferences.showSuggestions, { scope.launch { repository.suggestions(it) } })
+                            }
+                        }
+                        SettingsGroup("클립보드") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("스크린샷 자동 추가", Modifier.weight(1f))
+                                Switch(preferences.screenshotClipsSince > 0L, { enabled ->
+                                    if (!enabled) scope.launch { repository.screenshotClips(false) }
+                                    else if (ScreenshotClips.hasFullAccess(this@SettingsActivity)) {
+                                        scope.launch { repository.screenshotClips(true) }
+                                    } else screenshotPermission.launch(ScreenshotClips.permissions())
+                                })
+                            }
+                            Text("새 스크린샷만 클립보드에 추가해요. 자동 감지에는 전체 사진 접근 권한이 필요하며, 일반 사진은 가져오지 않아요.",
+                                style = MaterialTheme.typography.bodySmall)
+                            if (preferences.screenshotClipsSince > 0L && !ScreenshotClips.hasFullAccess(this@SettingsActivity)) {
+                                TextButton(onClick = { screenshotPermission.launch(ScreenshotClips.permissions()) }) { Text("사진 접근 권한 허용") }
                             }
                         }
                         SettingsGroup("화면") {
@@ -174,3 +197,4 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 }
+
