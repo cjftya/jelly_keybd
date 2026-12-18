@@ -1,6 +1,8 @@
 package com.core.jellykeybd.ime
 
 import android.os.SystemClock
+import java.text.BreakIterator
+import java.util.Locale
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
@@ -9,8 +11,30 @@ import com.core.jellykeybd.engine.CheonjiinEngine
 import com.core.jellykeybd.engine.CompositionUpdate
 import com.core.jellykeybd.engine.QwertyHangulEngine
 
+internal fun lastCharacterLength(text: String, iterator: BreakIterator): Int {
+    if (text.isEmpty()) return 0
+    iterator.setText(text)
+    return try {
+        val start = iterator.preceding(text.length)
+        if (start < 0 || (start == 0 && text.first().isLowSurrogate())) 0 else text.length - start
+    } finally {
+        iterator.setText("")
+    }
+}
+
 internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::uptimeMillis) {
     private data class PunctuationComposition(val symbols: String, val index: Int)
+
+    private val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
+
+    private fun deleteCharacter(connection: InputConnection): Boolean {
+        val before = connection.getTextBeforeCursor(128, 0)?.toString().orEmpty()
+        if (before.isNotEmpty()) {
+            val length = lastCharacterLength(before, boundaries)
+            if (length > 0) return connection.deleteSurroundingText(length, 0)
+        }
+        return connection.deleteSurroundingTextInCodePoints(1, 0)
+    }
 
     private val engine = CheonjiinEngine()
     private val qwertyEngine = QwertyHangulEngine()
@@ -72,7 +96,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
             update != null -> apply(connection, update, previous)
             selectionStart >= 0 && selectionEnd >= 0 && selectionStart != selectionEnd ->
                 connection.commitText("", 1)
-            !connection.deleteSurroundingTextInCodePoints(1, 0) -> sendKey(connection, KeyEvent.KEYCODE_DEL)
+            !deleteCharacter(connection) -> sendKey(connection, KeyEvent.KEYCODE_DEL)
         }
     }
 

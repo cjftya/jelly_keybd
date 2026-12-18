@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TypingGestureTest {
+    @Test fun overlappingTapMarginIsSmallAndTimeLimited() {
+        val tap = TypingGesture(0f, 0f, 0L, false)
+        assertEquals(2f, tap.overlapMargin(8f, 1f, 80L, 40f), .01f)
+        assertEquals(0f, tap.overlapMargin(8f, 1f, 200L, 40f), .01f)
+        assertEquals(0f, tap.overlapMargin(16f, 0f, 80L, 40f), .01f)
+    }
+
     private val space = TypingGesture(100f, 50f, 200L, true)
 
     @Test fun onlyQuickShortTapsGetExtraMargin() {

@@ -10,6 +10,9 @@ internal val emojiCategories = listOf(
     "🚗 🚕 🚌 🚲 🚆 ✈️ 🚀 🏠 🏔️ 🏖️ ⛺ 🌈 ☁️ ❄️ ⚡ 🎵 🎧 🎮 🎬 📷 📚 💡 💻 📱 ⚽ 🏀 🏆 ✅ ❌ 💬"
 ).map { it.split(' ') }
 
+internal fun updatedRecents(previous: List<String>, value: String): List<String> =
+    (listOf(value) + previous).distinct().take(24)
+
 internal val emojiCategoryLabels = listOf("표정", "손·하트", "자연", "음식", "일상")
 
 internal data class EmojiGridRow(val category: Int, val keys: List<Key>)

@@ -31,7 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +53,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .42f)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
 
 class SettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,46 +97,52 @@ class SettingsActivity : ComponentActivity() {
                             Text("사용할 키보드 선택")
                         }
                         OutlinedTextField(sample, { sample = it }, Modifier.fillMaxWidth(), label = { Text("입력 테스트") })
-                        Text("한글 자판", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KoreanLayout.entries.forEach { layout ->
-                                FilterChip(
-                                    selected = preferences.koreanLayout == layout,
-                                    onClick = { scope.launch { repository.koreanLayout(layout) } },
-                                    label = { Text(layout.label) }
-                                )
+                        SettingsGroup("자판과 추천어") {
+                            Text("한글 자판", style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KoreanLayout.entries.forEach { layout ->
+                                    FilterChip(
+                                        selected = preferences.koreanLayout == layout,
+                                        onClick = { scope.launch { repository.koreanLayout(layout) } },
+                                        label = { Text(layout.label) }
+                                    )
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("추천어 표시")
+                                Switch(preferences.showSuggestions, { scope.launch { repository.suggestions(it) } })
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("추천어 표시")
-                            Switch(preferences.showSuggestions, { scope.launch { repository.suggestions(it) } })
-                        }
-                        Text("테마", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            KeyboardTheme.entries.forEach { theme ->
-                                FilterChip(preferences.theme == theme, { scope.launch { repository.theme(theme) } },
-                                    label = { Text(theme.label) })
+                        SettingsGroup("화면") {
+                            Text("테마", style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                KeyboardTheme.entries.forEach { theme ->
+                                    FilterChip(preferences.theme == theme, { scope.launch { repository.theme(theme) } },
+                                        label = { Text(theme.label) })
+                                }
                             }
+                            Text("키 글자 크기 ${(fontScale * 100).roundToInt()}%")
+                            Slider(fontScale, { fontScale = it }, valueRange = .8f..1.3f, steps = 4,
+                                onValueChangeFinished = { scope.launch { repository.font(fontScale) } })
                         }
-                        Text("키 글자 크기 ${(fontScale * 100).roundToInt()}%")
-                        Slider(fontScale, { fontScale = it }, valueRange = .8f..1.3f, steps = 4,
-                            onValueChangeFinished = { scope.launch { repository.font(fontScale) } })
-                        Text("키 입력 햅틱")
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("끄기", "기본", "강하게").forEachIndexed { index, label ->
-                                FilterChip(preferences.haptics == index, { scope.launch { repository.haptics(index) } },
-                                    label = { Text(label) })
+                        SettingsGroup("입력 동작") {
+                            Text("키 입력 햅틱")
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("끄기", "기본", "강하게").forEachIndexed { index, label ->
+                                    FilterChip(preferences.haptics == index, { scope.launch { repository.haptics(index) } },
+                                        label = { Text(label) })
+                                }
                             }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("삭제 키를 길게 눌러 연속 삭제", Modifier.weight(1f))
+                                Switch(preferences.repeatDelete, { scope.launch { repository.repeat(it) } })
+                            }
+                            Text("천지인 연속 입력 간격 ${interval.roundToInt()}ms")
+                            Slider(interval, { interval = it }, valueRange = 300f..1200f, steps = 17,
+                                onValueChangeFinished = { scope.launch { repository.interval(interval.roundToInt()) } })
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text("삭제 키를 길게 눌러 연속 삭제")
-                            Switch(preferences.repeatDelete, { scope.launch { repository.repeat(it) } })
-                        }
-                        Text("천지인 연속 입력 간격 ${interval.roundToInt()}ms")
-                        Slider(interval, { interval = it }, valueRange = 300f..1200f, steps = 17,
-                            onValueChangeFinished = { scope.launch { repository.interval(interval.roundToInt()) } })
                         OutlinedButton(onClick = { scope.launch { repository.resetPlacements() } }) {
                             Text("모든 화면의 키보드 크기 및 위치 초기화")
                         }

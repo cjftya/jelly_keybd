@@ -6,6 +6,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class InputSessionTest {
+    @Test fun deletesOneVisibleCharacterWithoutRemovingItsNeighbor() {
+        val iterator = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        for (item in listOf("❤️", "👨‍👩‍👧", "👍🏽", "🇰🇷", "가", "e\u0301", "a")) {
+            assertEquals(item.length, lastCharacterLength("앞" + item, iterator))
+        }
+    }
+
     private val edits = mutableListOf<String>()
     private val editor = Proxy.newProxyInstance(
         InputConnection::class.java.classLoader,

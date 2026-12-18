@@ -5,6 +5,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyboardPanelTest {
+    @Test fun recentEmojiAreUniqueAndBounded() {
+        val list = emojiCategories.first().take(24)
+        val updated = updatedRecents(list, list.last())
+        assertEquals(24, updated.size)
+        assertEquals(list.last(), updated.first())
+        assertEquals(24, updated.distinct().size)
+        assertEquals(list.take(23), updatedRecents(list, "❤️").drop(1))
+    }
+
     @Test
     fun clipboardPageCountUsesTheNumberOfCardsThatFit() {
         assertEquals(1, clipboardPageCount(0, 6))

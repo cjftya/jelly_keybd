@@ -126,6 +126,12 @@ internal class KeyboardView(
     private var emojiScroll = 0f
     private var emojiMaxScroll = 0f
     private var emojiRowHeight = 1f
+    private val recentStore by lazy { context.getSharedPreferences("emoji_recent", Context.MODE_PRIVATE) }
+    private var recentSnapshot = emptyList<String>()
+    private var cachedColumns = 0
+    private var emojiCells = emptyList<List<Target>>()
+    private var tabCount = 0
+    private var panelFadeStart = 0L
     private var gridRows = emptyList<EmojiGridRow>()
     private var emojiColumns = 8
     private var emojiVelocity: VelocityTracker? = null
@@ -319,6 +325,10 @@ internal class KeyboardView(
     }
 
     fun setBoard(mode: KeyboardMode, shift: ShiftState, enterLabel: String, canUseClipboard: Boolean) {
+        if (!canUseClipboard) {
+            recentSnapshot = emptyList()
+            cachedColumns = 0
+        }
         clipboardAvailable = canUseClipboard
         if (!canUseClipboard && activePanel == KeyboardPanel.CLIPBOARD) closePanel()
         if (board != mode.board || symbolPage != mode.symbolPage) {
@@ -345,6 +355,7 @@ internal class KeyboardView(
     fun closePanel() {
         if (activePanel == null) return
         activePanel = null
+        panelFadeStart = SystemClock.uptimeMillis()
         resetClipSelection()
         clipboardSnapshot = ClipboardSnapshot()
         stopInput()
@@ -375,6 +386,11 @@ internal class KeyboardView(
         clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
         emojiScroll = 0f
+        if (panel == KeyboardPanel.EMOJI) {
+            recentSnapshot = if (clipboardAvailable) readRecents() else emptyList()
+            cachedColumns = 0
+        }
+        panelFadeStart = SystemClock.uptimeMillis()
         activePanel = panel
         stopInput()
         buildTargets()
@@ -536,6 +552,17 @@ internal class KeyboardView(
         accessibility.invalidateRoot()
     }
 
+    private fun readRecents() = recentStore.getString("items", "").orEmpty().split(' ')
+        .filter { value -> emojiCategories.any { value in it } }.distinct().take(24)
+
+    private fun commitEmoji(key: Key) {
+        onKey(key)
+        if (clipboardAvailable) {
+            val items = updatedRecents(readRecents(), key.value)
+            recentStore.edit().putString("items", items.joinToString(" ")).apply()
+        }
+    }
+
     private fun currentEmojiCategory(): Int {
         if (emojiMaxScroll > 0f && emojiScroll >= emojiMaxScroll - dp(1f)) return gridRows.lastOrNull()?.category ?: 0
         return gridRows.getOrNull((emojiScroll / emojiRowHeight).toInt())?.category ?: 0
@@ -544,30 +571,49 @@ internal class KeyboardView(
     private fun buildEmojiTargets() {
         val bottom = (panel.bottom - dp(4f)).coerceAtLeast(toolbar.bottom)
         val categoryBottom = minOf(bottom, toolbar.bottom + dp(34f))
-        val categoryWidth = toolbar.width() / emojiCategoryLabels.size
-        emojiCategoryLabels.forEachIndexed { index, name ->
-            val left = toolbar.left + categoryWidth * index
+        val first = if (recentSnapshot.isEmpty()) 0 else -1
+        tabCount = emojiCategoryLabels.size - first
+        val categoryWidth = toolbar.width() / tabCount
+        for (index in first until emojiCategoryLabels.size) {
+            val name = if (index == -1) "최근 사용" else emojiCategoryLabels[index]
+            val left = toolbar.left + categoryWidth * (index - first)
             targets.add(Target(RectF(left, toolbar.bottom, left + categoryWidth, categoryBottom),
                 Key(name, KeyAction.PANEL_PAGE, index.toString())))
         }
         emojiGrid.set(toolbar.left, categoryBottom, toolbar.right, bottom)
         emojiColumns = (emojiGrid.width() / dp(43f)).toInt().coerceIn(4, 12)
-        gridRows = emojiGridRows(emojiColumns)
+        if (cachedColumns != emojiColumns) {
+            cachedColumns = emojiColumns
+            val recentRows = recentSnapshot.chunked(emojiColumns).map { items ->
+                EmojiGridRow(-1, items.map { Key(it) })
+            }
+            gridRows = recentRows + emojiGridRows(emojiColumns)
+            emojiCells = gridRows.map { row ->
+                row.keys.map { Target(RectF(), it, emojiDrawBounds = RectF()) }
+            }
+        }
         val cellWidth = emojiGrid.width() / emojiColumns
         emojiRowHeight = minOf(dp(48f), cellWidth).coerceAtLeast(dp(32f))
         emojiMaxScroll = (gridRows.size * emojiRowHeight - emojiGrid.height()).coerceAtLeast(0f)
         emojiScroll = emojiScroll.coerceIn(0f, emojiMaxScroll)
+        updateVisibleEmojiCells()
+    }
+
+    private fun updateVisibleEmojiCells() {
+        while (targets.size > tabCount) targets.removeAt(targets.lastIndex)
         if (emojiGrid.isEmpty) return
+        val cellWidth = emojiGrid.width() / emojiColumns
         val firstRow = (emojiScroll / emojiRowHeight).toInt()
         val lastRow = kotlin.math.ceil((emojiScroll + emojiGrid.height()) / emojiRowHeight).toInt()
             .coerceAtMost(gridRows.size)
         for (rowIndex in firstRow until lastRow) {
             val y = emojiGrid.top + rowIndex * emojiRowHeight - emojiScroll
-            gridRows[rowIndex].keys.forEachIndexed { column, key ->
+            emojiCells[rowIndex].forEachIndexed { column, cell ->
                 val x = emojiGrid.left + column * cellWidth
-                val draw = RectF(x, y, x + cellWidth, y + emojiRowHeight)
-                val hit = RectF(draw)
-                if (hit.intersect(emojiGrid)) targets.add(Target(hit, key, emojiDrawBounds = draw))
+                val draw = checkNotNull(cell.emojiDrawBounds)
+                draw.set(x, y, x + cellWidth, y + emojiRowHeight)
+                cell.bounds.set(draw)
+                if (cell.bounds.intersect(emojiGrid)) targets.add(cell)
             }
         }
     }
@@ -576,7 +622,8 @@ internal class KeyboardView(
         val next = value.coerceIn(0f, emojiMaxScroll)
         if (next == emojiScroll) return
         emojiScroll = next
-        buildTargets()
+        updateVisibleEmojiCells()
+        accessibility.invalidateRoot()
         invalidate()
     }
 
@@ -588,9 +635,71 @@ internal class KeyboardView(
         }
     }
 
+    private fun drawCategoryIcon(canvas: Canvas, bounds: RectF, category: Int, color: Int) {
+        val save = canvas.save()
+        canvas.translate(bounds.centerX(), bounds.centerY())
+        val scale = minOf(dp(1f), bounds.width() / 24f, bounds.height() / 24f)
+        canvas.scale(scale, scale)
+        glyphPaint.color = color
+        glyphPaint.style = Paint.Style.STROKE
+        glyphPaint.strokeWidth = 1.6f
+        glyph.reset()
+        when (category) {
+            -1 -> {
+                canvas.drawCircle(0f, 0f, 8f, glyphPaint)
+                glyph.moveTo(0f, -4.5f)
+                glyph.lineTo(0f, 0f)
+                glyph.lineTo(3f, 2f)
+            }
+            0 -> {
+                canvas.drawCircle(0f, 0f, 8f, glyphPaint)
+                canvas.drawPoint(-3f, -2f, glyphPaint)
+                canvas.drawPoint(3f, -2f, glyphPaint)
+                canvas.drawArc(-4f, -3f, 4f, 4f, 25f, 130f, false, glyphPaint)
+            }
+            1 -> {
+                glyph.moveTo(0f, 7f)
+                glyph.cubicTo(-16f, -3f, -5f, -12f, 0f, -5f)
+                glyph.cubicTo(5f, -12f, 16f, -3f, 0f, 7f)
+                glyph.close()
+            }
+            2 -> {
+                glyph.moveTo(-5f, 5f)
+                glyph.quadTo(-10f, -6f, 7f, -8f)
+                glyph.quadTo(9f, 8f, -5f, 5f)
+                glyph.moveTo(-8f, 8f)
+                glyph.lineTo(3f, -3f)
+            }
+            3 -> {
+                canvas.drawLine(-4f, -8f, -4f, 8f, glyphPaint)
+                glyph.moveTo(-7f, -8f)
+                glyph.lineTo(-7f, -3f)
+                glyph.quadTo(-4f, 2f, -1f, -3f)
+                glyph.lineTo(-1f, -8f)
+                canvas.drawOval(2f, -8f, 8f, 1f, glyphPaint)
+                canvas.drawLine(5f, 1f, 5f, 8f, glyphPaint)
+            }
+            else -> {
+                glyph.moveTo(-8f, -1f)
+                glyph.lineTo(0f, -8f)
+                glyph.lineTo(8f, -1f)
+                glyph.lineTo(7f, 7f)
+                glyph.lineTo(2f, 7f)
+                glyph.lineTo(2f, 2f)
+                glyph.lineTo(-2f, 2f)
+                glyph.lineTo(-2f, 7f)
+                glyph.lineTo(-7f, 7f)
+                glyph.close()
+            }
+        }
+        canvas.drawPath(glyph, glyphPaint)
+        canvas.restoreToCount(save)
+    }
+
     private fun drawEmojiPanel(canvas: Canvas, colors: Colors) {
         val category = currentEmojiCategory()
-        targets.filter { it.key.action == KeyAction.PANEL_PAGE }.forEach { target ->
+        for (index in 0 until tabCount) {
+            val target = targets[index]
             val selected = target.key.value.toIntOrNull() == category
             if (selected) {
                 scratch.set(target.bounds)
@@ -598,8 +707,8 @@ internal class KeyboardView(
                 paint.color = colors.active
                 canvas.drawRoundRect(scratch, dp(10f), dp(10f), paint)
             }
-            label(canvas, target.key.label, target.bounds,
-                if (selected) colors.accent else colors.secondaryText, dp(12f))
+            drawCategoryIcon(canvas, target.bounds, target.key.value.toInt(),
+                if (selected) colors.accent else colors.secondaryText)
         }
         paint.color = colors.utility
         canvas.drawRect(emojiGrid.left, emojiGrid.top - dp(1f), emojiGrid.right, emojiGrid.top, paint)
@@ -683,7 +792,7 @@ internal class KeyboardView(
                 if (!event.isCanceledPointerUp()) {
                     if (!emojiDragging && key != null && matches) {
                         haptic()
-                        onKey(key)
+                        commitEmoji(key)
                     } else if (emojiDragging && emojiMaxScroll > 0f) {
                         val config = ViewConfiguration.get(context)
                         emojiVelocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
@@ -809,6 +918,20 @@ internal class KeyboardView(
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (panel.isEmpty) return
+        val elapsed = SystemClock.uptimeMillis() - panelFadeStart
+        if (panelFadeStart > 0L && elapsed in 0L..119L &&
+            (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())) {
+            val alpha = 155 + (elapsed * 100 / 120).toInt()
+            val save = canvas.saveLayerAlpha(panel.left.toFloat(), panel.top.toFloat(),
+                panel.right.toFloat(), panel.bottom.toFloat(), alpha)
+            drawBoard(canvas)
+            canvas.restoreToCount(save)
+            postInvalidateOnAnimation()
+        } else drawBoard(canvas)
+    }
+
+    private fun drawBoard(canvas: Canvas) {
         val dark = when (preferences.theme) {
             KeyboardTheme.DARK -> true
             KeyboardTheme.LIGHT -> false
@@ -1169,7 +1292,7 @@ internal class KeyboardView(
         canvas.translate(bounds.centerX(), bounds.centerY())
         val unit = minOf(dp(1f), bounds.width() / 26f, bounds.height() / 26f)
         canvas.scale(unit, unit)
-        paint.color = if (active || pressed) colors.active else colors.utility
+        paint.color = if (active || pressed) colors.active else ColorUtils.blendARGB(colors.panel, colors.utility, .42f)
         canvas.drawCircle(0f, 0f, 12f, paint)
         paint.color = if (active || pressed) colors.accent else colors.text
         paint.style = Paint.Style.STROKE
@@ -1423,8 +1546,10 @@ internal class KeyboardView(
         val bounds = target.bounds
         val size = minOf(bounds.width(), bounds.height()) / density
         val base = minOf(touchSlop / density, 6f, size / 4f)
+        val overlap = if (event.pointerCount > 1 && target.key.action in letterActions)
+            gesture.overlapMargin(x / density, y / density, event.eventTime, size) else 0f
         val slop = if (target.key.action == KeyAction.DELETE) dp(base)
-            else dp(gesture.tapSlop(x / density, y / density, event.eventTime, base, size))
+            else dp(gesture.tapSlop(x / density, y / density, event.eventTime, base, size) + overlap)
         return x >= bounds.left - slop && x < bounds.right + slop &&
             y >= bounds.top - slop && y < bounds.bottom + slop
     }
@@ -1550,7 +1675,7 @@ internal class KeyboardView(
             }
             else -> Unit
         }
-        onKey(target.key)
+        if (target.emojiDrawBounds != null) commitEmoji(target.key) else onKey(target.key)
     }
 
     private fun tapClip(item: ClipboardContent) {
@@ -1625,6 +1750,7 @@ internal class KeyboardView(
     private fun dp(value: Float) = value * resources.displayMetrics.density
 
     private companion object {
+        val letterActions = setOf(KeyAction.TEXT, KeyAction.HANGUL_JAMO, KeyAction.CONSONANT, KeyAction.VOWEL)
         val darkColors = Colors(
             panel = 0xff191b20.toInt(),
             key = 0xff353840.toInt(),

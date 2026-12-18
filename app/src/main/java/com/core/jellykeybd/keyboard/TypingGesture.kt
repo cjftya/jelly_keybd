@@ -28,6 +28,14 @@ internal class TypingGesture(
         return steps
     }
 
+    // Allow a little more drift only for brief taps overlapping another finger.
+    fun overlapMargin(x: Float, y: Float, time: Long, keySize: Float): Float {
+        if (time - downTime !in 0L..125L) return 0f
+        val dx = x - startX
+        val dy = y - startY
+        return if (dx * dx + dy * dy <= 14f * 14f) minOf(2f, keySize * .06f) else 0f
+    }
+
     fun tapSlop(x: Float, y: Float, time: Long, base: Float, keySize: Float): Float {
         val dx = x - startX
         val dy = y - startY
