@@ -6,6 +6,21 @@ import org.junit.Test
 class KeyboardGeometryTest {
     private val geometry = KeyboardGeometry(900, 800, 1f, 24)
 
+    @Test fun portraitDefaultUsesMoreSpaceButRespectsHeightCap() {
+        assertEquals(312, KeyboardGeometry(400, 800, 1f, 24).restore(null).height)
+        assertEquals(324, KeyboardGeometry(400, 900, 1f, 24).restore(null).height)
+    }
+
+    @Test fun landscapeDefaultRetainsPreviousHeight() {
+        assertEquals(280, geometry.restore(null).height)
+    }
+
+    @Test fun customHeightIsPreservedInsteadOfApplyingNewDefault() {
+        val portrait = KeyboardGeometry(400, 800, 1f, 24)
+        val saved = SavedPlacement(0f, 1f, .35f, 0f)
+        assertEquals(280, portrait.restore(saved).height)
+    }
+
     @Test fun leftResizeKeepsRightEdgeAndEnforcesMinimumWidth() {
         val initial = geometry.restore(null)
         val resized = geometry.drag(initial, Grip.LEFT, 1000, 0)
