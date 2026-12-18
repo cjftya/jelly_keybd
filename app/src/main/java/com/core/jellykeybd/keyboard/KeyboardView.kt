@@ -100,7 +100,6 @@ internal class KeyboardView(
     private val settings = RectF()
     private val emoji = RectF()
     private val clipboard = RectF()
-    private val move = RectF()
     private val scratch = RectF()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -497,21 +496,22 @@ internal class KeyboardView(
             current.left + safeLeft + current.width, bottom)
         val edge = dp(12f)
         val toolHeight = if (activePanel == KeyboardPanel.CLIPBOARD) dp(44f) else dp(36f)
-        toolbar.set(panel.left + edge, panel.top.toFloat(), panel.right - edge, minOf(panel.bottom.toFloat(), panel.top + toolHeight))
+        // Reserve the top edge exclusively for resizing, even when suggestions or panels are open.
+        val toolbarTop = minOf(panel.bottom.toFloat(), panel.top + dp(12f))
+        toolbar.set(panel.left + edge, toolbarTop, panel.right - edge,
+            minOf(panel.bottom.toFloat(), panel.top + toolHeight + dp(6f)))
         val actionWidth = minOf(dp(44f), toolbar.width() / 6f)
-        val buttonTop = minOf(toolbar.bottom, toolbar.top + dp(6f))
+        val buttonTop = toolbar.top
         emoji.set(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom)
         clipboard.set(emoji.right, buttonTop, emoji.right + actionWidth, toolbar.bottom)
         settings.set(toolbar.right - actionWidth, buttonTop, toolbar.right, toolbar.bottom)
         val clipboardOpen = activePanel == KeyboardPanel.CLIPBOARD
         reset.set(settings.left - actionWidth, buttonTop, settings.left, toolbar.bottom)
-        // The move handle takes the remaining space between the two groups of buttons.
-        move.set(clipboard.right, buttonTop, reset.left, toolbar.bottom)
         targets.clear()
         emojiGrid.setEmpty()
         backdrop = emptyList()
         if (clipboardOpen) {
-            listOf(emoji, clipboard, settings, reset, move).forEach { it.setEmpty() }
+            listOf(emoji, clipboard, settings, reset).forEach { it.setEmpty() }
             buildClipboardTargets()
             if (confirmingClipDeletion) {
                 backdrop = targets.toList()
@@ -534,7 +534,7 @@ internal class KeyboardView(
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
             if (showingSuggestions) {
-                listOf(emoji, clipboard, settings, reset, move).forEach { it.setEmpty() }
+                listOf(emoji, clipboard, settings, reset).forEach { it.setEmpty() }
                 targets.add(Target(
                     RectF(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom),
                     Key("‹", KeyAction.SUGGESTION_TOOLS)
@@ -946,14 +946,17 @@ internal class KeyboardView(
         paint.color = colors.panel
         scratch.set(panel)
         canvas.drawRoundRect(scratch, dp(14f), dp(14f), paint)
-        paint.color = if (grip == Grip.MOVE) accent else colors.grip
-        if (!move.isEmpty) {
-            val center = move.centerX()
-            val handleRadius = minOf(dp(14f), move.width() / 2f - dp(3f)).coerceAtLeast(0f)
-            canvas.drawRoundRect(center - handleRadius, move.centerY() - dp(1f),
-                center + handleRadius, move.centerY() + dp(1f), dp(1f), dp(1f), paint)
+        // The centered grip belongs to the top edge, not the toolbar.
+        paint.color = when (grip) {
+            Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT -> accent
+            else -> colors.grip
         }
-        paint.color = if (grip == null || grip == Grip.MOVE) colors.grip else accent
+        val center = panel.exactCenterX()
+        val handleY = (panel.top + toolbar.top) / 2f
+        val handleRadius = minOf(dp(14f), panel.width() / 2f)
+        canvas.drawRoundRect(center - handleRadius, handleY - dp(1f),
+            center + handleRadius, handleY + dp(1f), dp(1f), dp(1f), paint)
+        paint.color = if (grip != null && grip != Grip.TOP) accent else colors.grip
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
         if (activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
@@ -1336,7 +1339,7 @@ internal class KeyboardView(
     }
 
     private fun drawEdgeGrip(canvas: Canvas, x: Float) {
-        canvas.drawCircle(x, panel.top + dp(10f), dp(1.5f), paint)
+        canvas.drawCircle(x, (panel.top + toolbar.top) / 2f, dp(1.5f), paint)
         canvas.drawRoundRect(x - dp(1f), panel.exactCenterY() - dp(12f), x + dp(1f),
             panel.exactCenterY() + dp(12f), dp(1f), dp(1f), paint)
     }
@@ -1365,7 +1368,7 @@ internal class KeyboardView(
                 downX = event.rawX
                 downY = event.rawY
                 val edge = dp(12f)
-                val top = event.y < toolbar.bottom
+                val top = event.y < toolbar.top
                 toolPressed = toolbarActionAt(event.x, event.y)
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
                 pressedSuggestion = targets.getOrNull(pressed)?.key?.takeIf {
@@ -1375,7 +1378,6 @@ internal class KeyboardView(
                     confirmingClipDeletion -> null
                     event.x < panel.left + edge -> if (top) Grip.TOP_LEFT else Grip.LEFT
                     event.x > panel.right - edge -> if (top) Grip.TOP_RIGHT else Grip.RIGHT
-                    move.contains(event.x, event.y) -> Grip.MOVE
                     toolPressed != 0 || pressed >= 0 -> null
                     top -> Grip.TOP
                     else -> null
@@ -1457,8 +1459,8 @@ internal class KeyboardView(
                 val target = targets.getOrNull(pressed)?.takeIf {
                     insideTarget(it, x, y) && (pressedSuggestion == null || pressedSuggestion == it.key)
                 }
-                val moved = placement != dragStart && grip != null
-                if (moved) {
+                val resized = placement != dragStart && grip != null
+                if (resized) {
                     val current = checkNotNull(placement)
                     localPlacement = geometry?.save(current, localPlacement, heightChanged = current.height != dragStart?.height)
                     dragStart = null
