@@ -144,7 +144,7 @@ class SettingsActivity : ComponentActivity() {
                                 onValueChangeFinished = { scope.launch { repository.interval(interval.roundToInt()) } })
                         }
                         OutlinedButton(onClick = { scope.launch { repository.resetPlacements() } }) {
-                            Text("모든 화면의 키보드 크기 및 위치 초기화")
+                            Text("모든 화면의 키보드 크기 초기화")
                         }
                         TextButton(onClick = {
                             scope.launch {
