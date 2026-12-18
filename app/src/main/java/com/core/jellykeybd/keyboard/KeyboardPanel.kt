@@ -22,14 +22,16 @@ internal fun emojiGridRows(columns: Int): List<EmojiGridRow> =
         items.chunked(columns).map { row -> EmojiGridRow(category, row.map { Key(it) }) }
     }
 
-internal fun clipboardPageCount(clipCount: Int, pageSize: Int): Int =
-    ((clipCount + pageSize - 1) / pageSize).coerceAtLeast(1)
+internal fun clipboardMaxScroll(count: Int, columns: Int, rowHeight: Float, viewport: Float): Float =
+    (((count + columns - 1) / columns) * rowHeight - viewport).coerceAtLeast(0f)
 
-internal fun panelNavigation(page: Int, pageCount: Int): List<Key> = listOf(
-    Key("‹", KeyAction.PANEL_PAGE, "-1"),
-    Key("${page + 1}/$pageCount", KeyAction.PANEL_STATUS),
-    Key("›", KeyAction.PANEL_PAGE, "1")
-)
+internal fun visibleClipboardIndices(count: Int, columns: Int, rowHeight: Float,
+                                    viewport: Float, scroll: Float): IntRange {
+    if (count == 0 || viewport <= 0f || rowHeight <= 0f) return IntRange.EMPTY
+    val first = (scroll / rowHeight).toInt() * columns
+    val end = kotlin.math.ceil((scroll + viewport) / rowHeight).toInt() * columns
+    return first.coerceIn(0, count) until end.coerceIn(0, count)
+}
 
 /** A held card is consumed before the grid is rebuilt, so UP cannot paste it. */
 internal class ClipboardPress<T : Any>(

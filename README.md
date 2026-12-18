@@ -6,6 +6,11 @@ Jelly Keyboard는 폴더블과 태블릿에서 크기를 조절할 수 있는 An
 
 Jelly Keyboard 전용 키로 서명한 설치 파일이에요. 기존 디버그판에서 처음 전환할 때는 서명이 달라 재설치가 필요해요.
 
+## 1.1.5에서 달라진 점
+
+- 클립보드 목록을 페이지 넘기기 방식에서 이모지와 같은 연속 세로 스크롤 그리드로 변경했어요. 하단 페이지 번호와 이동 버튼을 제거하고 관성 스크롤과 스크롤 표시를 지원해요.
+- 텍스트·이미지 카드 배치, 길게 눌러 선택, 전체 선택, 고정, 삭제 및 자동 삭제 정책을 유지해요. 목록을 스크롤하는 동안에는 실수로 붙여넣거나 선택되지 않도록 처리해요.
+
 ## 1.1.4에서 달라진 점
 
 - 빠른 붙여넣기 버블의 너비를 복사한 내용에 맞춰 조절하고 가운데에 표시해요. 긴 내용은 중앙 영역의 최대 82% 또는 240dp 이내에서 말줄임 처리해요.
@@ -124,4 +129,3 @@ sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 AndroidX(Compose, DataStore, Activity, Core, CustomView)와 Kotlin 및 kotlinx.coroutines를 사용해요. Apache 2.0 라이선스 전문은 앱 설정과 [동봉 파일](app/src/main/assets/apache-2.0.txt)에서 확인할 수 있어요. Gradle Wrapper와 JUnit 4는 빌드 및 테스트에 사용해요.
 
 추천어 단어 빈도 목록은 hermitdave의 [FrequencyWords](https://github.com/hermitdave/FrequencyWords)를 가공했어요. 목록은 CC BY-SA 4.0으로 배포해요. [출처 및 변경 사항](app/src/main/assets/suggestions/NOTICE.txt)을 확인할 수 있어요.
-
