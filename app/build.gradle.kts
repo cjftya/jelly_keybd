@@ -11,8 +11,8 @@ android {
         applicationId = "com.core.jellykeybd"
         minSdk = 24
         targetSdk = 37
-        versionCode = 27
-        versionName = "1.1.3"
+        versionCode = 28
+        versionName = "1.1.4"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11

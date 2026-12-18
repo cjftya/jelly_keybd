@@ -95,6 +95,12 @@ internal class KeyboardView(
     private var showSuggestionTools = false
     private var quickClip: ClipboardContent? = null
     private val quickPaste = RectF()
+    private val quickBubble = RectF()
+    private val quickInk = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        strokeCap = Paint.Cap.ROUND
+    }
+    private var quickPreview = ""
     private val quickClose = RectF()
     private var pressedQuickClip: ClipboardContent? = null
     private val showingQuickClip get() = activePanel == null && clipboardAvailable && quickClip != null
@@ -583,12 +589,7 @@ internal class KeyboardView(
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
             if (showingQuickClip) {
-                val left = clipboard.right + dp(3f)
-                val right = reset.left - dp(3f)
-                if (right - left >= dp(48f)) {
-                    quickPaste.set(left, toolbar.top + dp(2f), right - dp(20f), toolbar.bottom - dp(2f))
-                    quickClose.set(quickPaste.right, toolbar.top, right, toolbar.bottom)
-                }
+                layoutQuickClip()
             } else if (showingSuggestions) {
                 listOf(emoji, clipboard, settings, reset).forEach { it.setEmpty() }
                 targets.add(Target(
@@ -1339,40 +1340,73 @@ internal class KeyboardView(
         }
     }
 
+    private fun layoutQuickClip() {
+        val span = reset.left - clipboard.right
+        if (span < dp(48f) || toolbar.height() < dp(22f)) return
+        val maxWidth = minOf(dp(240f), maxOf(dp(48f), span * .82f))
+        val closeWidth = minOf(dp(28f), maxWidth * .4f)
+        val leading = dp(30f)
+        quickInk.textSize = dp(13f)
+        val label = quickLabel()
+        val room = (maxWidth - leading - closeWidth).coerceAtLeast(0f)
+        quickPreview = TextUtils.ellipsize(label, quickInk, room, TextUtils.TruncateAt.END).toString()
+        val width = minOf(maxWidth, leading + quickInk.measureText(quickPreview) + closeWidth)
+        val left = toolbar.centerX() - width / 2f
+        val split = left + width - closeWidth
+        quickPaste.set(left, toolbar.top, split, toolbar.bottom)
+        quickClose.set(split, toolbar.top, left + width, toolbar.bottom)
+        val half = minOf(dp(12f), toolbar.height() / 2f)
+        quickBubble.set(left, toolbar.centerY() - half, quickClose.right - dp(5f), toolbar.centerY() + half)
+    }
+
     private fun drawQuickClip(canvas: Canvas, colors: Colors) {
         val item = quickClip ?: return
-        val bubble = RectF(quickPaste.left, quickPaste.top, quickClose.right, quickPaste.bottom)
-        paint.style = Paint.Style.FILL
-        paint.color = if (toolPressed == QUICK_PASTE_ID) colors.active else
-            ColorUtils.blendARGB(colors.panel, colors.active, .65f)
-        canvas.drawRoundRect(bubble, dp(13f), dp(13f), paint)
-        val iconSide = minOf(dp(20f), quickPaste.height() - dp(4f))
-        val icon = RectF(bubble.left + dp(5f), bubble.centerY() - iconSide / 2,
-            bubble.left + dp(5f) + iconSide, bubble.centerY() + iconSide / 2)
+        val cy = quickBubble.centerY()
+        val radius = quickBubble.height() / 2f
+        val ink = quickInk
+        ink.style = Paint.Style.FILL
+        ink.color = ColorUtils.blendARGB(colors.key, colors.active,
+            if (toolPressed == QUICK_PASTE_ID) .9f else .36f)
+        canvas.drawRoundRect(quickBubble, radius, radius, ink)
+        ink.style = Paint.Style.STROKE
+        ink.strokeWidth = dp(.8f)
+        ink.color = ColorUtils.setAlphaComponent(colors.accent, 48)
+        canvas.drawRoundRect(quickBubble, radius, radius, ink)
+
+        val cx = quickBubble.left + dp(15f)
         if (item is ClipboardContent.Image) {
             val bitmap = item.thumbnail
-            val scale = minOf(icon.width() / bitmap.width, icon.height() / bitmap.height)
+            val scale = dp(18f) / maxOf(bitmap.width, bitmap.height)
             val w = bitmap.width * scale / 2f
             val h = bitmap.height * scale / 2f
-            val fit = RectF(icon.centerX() - w, icon.centerY() - h, icon.centerX() + w, icon.centerY() + h)
-            canvas.drawBitmap(bitmap, null, fit, imagePaint)
+            scratch.set(cx - w, cy - h, cx + w, cy + h)
+            canvas.drawBitmap(bitmap, null, scratch, imagePaint)
         } else {
-            drawToolbarButton(canvas, icon, ToolbarIcon.CLIPBOARD, colors)
+            ink.strokeWidth = dp(1.35f)
+            ink.color = colors.accent
+            canvas.drawRoundRect(cx - dp(5f), cy - dp(5f), cx + dp(5f), cy + dp(6f),
+                dp(1.6f), dp(1.6f), ink)
+            ink.style = Paint.Style.FILL
+            canvas.drawRoundRect(cx - dp(2.7f), cy - dp(7f), cx + dp(2.7f), cy - dp(3.6f),
+                dp(1.2f), dp(1.2f), ink)
         }
-        paint.color = colors.text
-        paint.typeface = Typeface.DEFAULT
-        paint.textAlign = Paint.Align.LEFT
-        paint.textSize = dp(13f)
-        val x = icon.right + dp(4f)
-        val room = (quickPaste.right - x - dp(2f)).coerceAtLeast(0f)
-        val label = TextUtils.ellipsize(quickLabel(), paint, room, TextUtils.TruncateAt.END).toString()
-        canvas.drawText(label, x, bubble.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
-        val cx = quickClose.centerX()
-        val cy = quickClose.top + dp(8f)
-        paint.color = colors.secondaryText
-        paint.strokeWidth = dp(1.5f)
-        canvas.drawLine(cx - dp(3f), cy - dp(3f), cx + dp(3f), cy + dp(3f), paint)
-        canvas.drawLine(cx + dp(3f), cy - dp(3f), cx - dp(3f), cy + dp(3f), paint)
+        ink.style = Paint.Style.FILL
+        ink.color = colors.text
+        canvas.drawText(quickPreview, quickBubble.left + dp(30f), cy - (ink.ascent() + ink.descent()) / 2f, ink)
+
+        // Keep a full-height hit area for the small badge, separate from paste.
+        val x = quickClose.right - dp(9f)
+        val y = quickClose.top + dp(9f)
+        ink.color = colors.panel
+        canvas.drawCircle(x, y, dp(9f), ink)
+        ink.color = if (toolPressed == QUICK_CLOSE_ID) colors.accent
+            else ColorUtils.blendARGB(colors.active, colors.accent, .22f)
+        canvas.drawCircle(x, y, dp(7.5f), ink)
+        ink.color = if (toolPressed == QUICK_CLOSE_ID) colors.panel else colors.text
+        ink.strokeWidth = dp(1.4f)
+        val d = dp(2.5f)
+        canvas.drawLine(x - d, y - d, x + d, y + d, ink)
+        canvas.drawLine(x + d, y - d, x - d, y + d, ink)
     }
 
     private fun drawToolbarButton(
