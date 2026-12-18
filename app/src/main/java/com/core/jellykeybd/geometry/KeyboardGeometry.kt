@@ -23,8 +23,10 @@ internal class KeyboardGeometry(
 ) {
     private val maxExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
     private val minHeight = dp(180).coerceAtMost(maxExtent)
-    private val defaultHeight = (.35f * viewportHeight).roundToInt()
-        .coerceIn(minHeight, dp(288).coerceAtMost(maxExtent))
+    // Give the portrait keyboard more breathing room without taking extra space in landscape.
+    private val landscape = viewportWidth > viewportHeight
+    private val defaultHeight = ((if (landscape) .35f else .39f) * viewportHeight).roundToInt()
+        .coerceIn(minHeight, dp(if (landscape) 288 else 324).coerceAtMost(maxExtent))
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
 
     fun restore(saved: SavedPlacement?): Placement {
