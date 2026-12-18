@@ -13,7 +13,7 @@ internal data class Placement(val left: Int, val width: Int, val height: Int, va
     }
 }
 
-internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE }
+internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT }
 
 internal class KeyboardGeometry(
     private val viewportWidth: Int,
@@ -26,7 +26,6 @@ internal class KeyboardGeometry(
     private val defaultHeight = (.35f * viewportHeight).roundToInt()
         .coerceIn(minHeight, dp(288).coerceAtMost(maxExtent))
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
-    private val maxOffset = dp(112).coerceAtMost((maxExtent - minHeight).coerceAtLeast(0))
 
     fun restore(saved: SavedPlacement?): Placement {
         if (saved == null) {
@@ -36,27 +35,21 @@ internal class KeyboardGeometry(
         val width = (saved.width * viewportWidth).roundToInt().coerceIn(minWidth, viewportWidth)
         val height = (saved.height * viewportHeight).roundToInt().coerceIn(minHeight, maxExtent)
         val left = (saved.left * viewportWidth).roundToInt().coerceIn(0, viewportWidth - width)
-        val bottom = (saved.bottom * viewportHeight).roundToInt().coerceIn(0, maxOffset.coerceAtMost(maxExtent - height))
-        return Placement(left, width, height, bottom)
+        // Ignore the legacy vertical offset; resizing is always anchored to the bottom.
+        return Placement(left, width, height, 0)
     }
 
     fun save(value: Placement, saved: SavedPlacement? = null, heightChanged: Boolean = true): SavedPlacement {
-        // Moving or changing width should preserve the requested height when it is temporarily limited.
+        // Changing width should preserve the requested height when it is temporarily limited.
         val height = if (heightChanged) value.height.toFloat() / viewportHeight
             else saved?.height ?: (defaultHeight.toFloat() / viewportHeight)
         return SavedPlacement(
             value.left.toFloat() / viewportWidth, value.width.toFloat() / viewportWidth,
-            height, value.bottom.toFloat() / viewportHeight
+            height, 0f
         )
     }
 
     fun drag(start: Placement, grip: Grip, dx: Int, dy: Int): Placement {
-        if (grip == Grip.MOVE) {
-            return start.copy(
-                left = (start.left + dx).coerceIn(0, viewportWidth - start.width),
-                bottom = (start.bottom - dy).coerceIn(0, maxOffset.coerceAtMost(maxExtent - start.height))
-            )
-        }
         val right = start.left + start.width
         val left = when (grip) {
             Grip.LEFT, Grip.TOP_LEFT -> (start.left + dx).coerceIn(0, right - minWidth)
@@ -68,10 +61,10 @@ internal class KeyboardGeometry(
         }
         val height = when (grip) {
             Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT ->
-                (start.height - dy).coerceIn(minHeight, maxExtent - start.bottom)
+                (start.height - dy).coerceIn(minHeight, maxExtent)
             else -> start.height
         }
-        return start.copy(left = left, width = newRight - left, height = height)
+        return start.copy(left = left, width = newRight - left, height = height, bottom = 0)
     }
 
     private fun dp(value: Int) = (value * density).roundToInt()
