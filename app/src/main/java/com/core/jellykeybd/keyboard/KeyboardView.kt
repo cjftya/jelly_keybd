@@ -73,7 +73,7 @@ internal class KeyboardView(
         val destructive: Int
     )
 
-    private enum class ToolbarIcon { EMOJI, CLIPBOARD, RESET, SETTINGS, PICKER }
+    private enum class ToolbarIcon { EMOJI, CLIPBOARD, RESET, SETTINGS }
 
     private var preferences = KeyboardPreferences()
     private var geometry: KeyboardGeometry? = null
@@ -98,7 +98,6 @@ internal class KeyboardView(
         get() = activePanel == null && suggestions.isNotEmpty() && !showSuggestionTools
     private val reset = RectF()
     private val settings = RectF()
-    private val picker = RectF()
     private val emoji = RectF()
     private val clipboard = RectF()
     private val move = RectF()
@@ -193,7 +192,6 @@ internal class KeyboardView(
         override fun getVirtualViewAt(x: Float, y: Float): Int = when {
             reset.contains(x, y) -> RESET_ID
             settings.contains(x, y) -> SETTINGS_ID
-            picker.contains(x, y) -> PICKER_ID
             emoji.contains(x, y) -> EMOJI_ID
             clipboardAvailable && clipboard.contains(x, y) -> CLIPBOARD_ID
             else -> targets.indexOfFirst { it.bounds.contains(x, y) }.takeIf { it >= 0 } ?: INVALID_ID
@@ -204,7 +202,6 @@ internal class KeyboardView(
             if (!panel.isEmpty && activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
                 ids.add(RESET_ID)
                 ids.add(SETTINGS_ID)
-                ids.add(PICKER_ID)
                 ids.add(EMOJI_ID)
                 if (clipboardAvailable) ids.add(CLIPBOARD_ID)
             }
@@ -216,7 +213,6 @@ internal class KeyboardView(
             val bounds = when (id) {
                 RESET_ID -> reset
                 SETTINGS_ID -> settings
-                PICKER_ID -> picker
                 EMOJI_ID -> emoji
                 CLIPBOARD_ID -> clipboard
                 else -> target?.bounds ?: RectF()
@@ -227,7 +223,6 @@ internal class KeyboardView(
             node.contentDescription = when (id) {
                 RESET_ID -> "키보드 크기와 위치 초기화"
                 SETTINGS_ID -> "키보드 설정"
-                PICKER_ID -> "입력기 선택"
                 EMOJI_ID -> "이모지 목록"
                 CLIPBOARD_ID -> "클립보드 목록"
                 else -> when (target?.key?.action) {
@@ -311,7 +306,6 @@ internal class KeyboardView(
             when (id) {
                 RESET_ID -> resetPlacement()
                 SETTINGS_ID -> onSettings()
-                PICKER_ID -> openInputPicker()
                 EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
                 CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
                 else -> activate(targets.getOrNull(id) ?: return false)
@@ -494,15 +488,14 @@ internal class KeyboardView(
         clipboard.set(emoji.right, buttonTop, emoji.right + actionWidth, toolbar.bottom)
         settings.set(toolbar.right - actionWidth, buttonTop, toolbar.right, toolbar.bottom)
         val clipboardOpen = activePanel == KeyboardPanel.CLIPBOARD
-        picker.set(settings.left - actionWidth, buttonTop, settings.left, toolbar.bottom)
-        reset.set(picker.left - actionWidth, buttonTop, picker.left, toolbar.bottom)
+        reset.set(settings.left - actionWidth, buttonTop, settings.left, toolbar.bottom)
         // The move handle takes the remaining space between the two groups of buttons.
         move.set(clipboard.right, buttonTop, reset.left, toolbar.bottom)
         targets.clear()
         emojiGrid.setEmpty()
         backdrop = emptyList()
         if (clipboardOpen) {
-            listOf(emoji, clipboard, settings, picker, reset, move).forEach { it.setEmpty() }
+            listOf(emoji, clipboard, settings, reset, move).forEach { it.setEmpty() }
             buildClipboardTargets()
             if (confirmingClipDeletion) {
                 backdrop = targets.toList()
@@ -525,7 +518,7 @@ internal class KeyboardView(
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
             if (showingSuggestions) {
-                listOf(emoji, clipboard, settings, picker, reset, move).forEach { it.setEmpty() }
+                listOf(emoji, clipboard, settings, reset, move).forEach { it.setEmpty() }
                 targets.add(Target(
                     RectF(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom),
                     Key("‹", KeyAction.SUGGESTION_TOOLS)
@@ -843,7 +836,6 @@ internal class KeyboardView(
         if (activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
             drawToolbarButton(canvas, reset, ToolbarIcon.RESET, colors, pressed = toolPressed == RESET_ID)
             drawToolbarButton(canvas, settings, ToolbarIcon.SETTINGS, colors, pressed = toolPressed == SETTINGS_ID)
-            drawToolbarButton(canvas, picker, ToolbarIcon.PICKER, colors, pressed = toolPressed == PICKER_ID)
             drawToolbarButton(canvas, emoji, ToolbarIcon.EMOJI, colors,
                 active = activePanel == KeyboardPanel.EMOJI, pressed = toolPressed == EMOJI_ID)
             if (clipboardAvailable) {
@@ -1214,13 +1206,6 @@ internal class KeyboardView(
                     canvas.rotate(45f)
                 }
             }
-            ToolbarIcon.PICKER -> {
-                canvas.drawRoundRect(-8f, -5.5f, 8f, 5.5f, 1.8f, 1.8f, paint)
-                for (x in -4..4 step 4) {
-                    canvas.drawPoint(x.toFloat(), -1.8f, paint)
-                }
-                canvas.drawLine(-3.5f, 2f, 3.5f, 2f, paint)
-            }
         }
         paint.strokeCap = previousCap
         paint.style = Paint.Style.FILL
@@ -1360,7 +1345,6 @@ internal class KeyboardView(
                     when (toolPressed) {
                         RESET_ID -> resetPlacement()
                         SETTINGS_ID -> onSettings()
-                        PICKER_ID -> openInputPicker()
                         EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
                         CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
                     }
@@ -1478,7 +1462,6 @@ internal class KeyboardView(
         emoji.contains(x, y) -> EMOJI_ID
         clipboardAvailable && clipboard.contains(x, y) -> CLIPBOARD_ID
         reset.contains(x, y) -> RESET_ID
-        picker.contains(x, y) -> PICKER_ID
         settings.contains(x, y) -> SETTINGS_ID
         else -> 0
     }
@@ -1612,10 +1595,6 @@ internal class KeyboardView(
         invalidate()
     }
 
-    private fun openInputPicker() {
-        onKey(Key("◎", KeyAction.PICKER))
-    }
-
     fun stopInput() {
         emojiScroller.forceFinished(true)
         finishEmojiTouch()
@@ -1675,7 +1654,6 @@ internal class KeyboardView(
         const val KEY_RELEASE_MS = 240L
         const val RESET_ID = 1000
         const val SETTINGS_ID = 1001
-        const val PICKER_ID = 1002
         const val EMOJI_ID = 1003
         const val CLIPBOARD_ID = 1004
     }
