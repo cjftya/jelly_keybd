@@ -69,6 +69,34 @@ class CheonjiinEngineTest {
         assertEquals(CompositionUpdate("간", "시"), vowels("ㅣ"))
     }
 
+    @Test fun repeatedDotsCycleWithoutCommittingTheSyllable() {
+        consonant("ㄱㅋㄲ")
+        vowels("ㅣ")
+        repeat(4) {
+            assertEquals(CompositionUpdate("", "가"), vowels("ㆍ"))
+            assertEquals(CompositionUpdate("", "갸"), vowels("ㆍ"))
+        }
+        assertEquals("걔", vowels("ㅣ").composing)
+        engine.reset()
+        vowels("ㅡ")
+        repeat(4) {
+            assertEquals(CompositionUpdate("", "ㅜ"), vowels("ㆍ"))
+            assertEquals(CompositionUpdate("", "ㅠ"), vowels("ㆍ"))
+        }
+        assertEquals("ㅝ", vowels("ㅣ").composing)
+    }
+
+    @Test fun standaloneDotsCycleAndDeleteTogether() {
+        repeat(4) {
+            assertEquals(CompositionUpdate("", "ㆍ"), vowels("ㆍ"))
+            assertEquals(CompositionUpdate("", "ㆍㆍ"), vowels("ㆍ"))
+        }
+        assertEquals(CompositionUpdate("", ""), engine.backspace())
+        assertNull(engine.backspace())
+        consonant("ㄱㅋㄲ")
+        assertEquals("겨", vowels("ㆍㆍㆍㆍㅣ").composing)
+    }
+
     @Test fun resetClearsCompositionAndTapTiming() {
         consonant("ㄱㅋㄲ")
         engine.reset()

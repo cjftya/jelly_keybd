@@ -114,13 +114,17 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         val continuing = previous?.symbols == symbols
         val index = if (previous?.symbols == symbols) (previous.index + 1) % symbols.length else 0
         val cursor = if (pendingCursor >= 0) pendingCursor else minOf(selectionStart, selectionEnd)
-        if (!continuing) finish(connection)
-        val symbol = symbols[index].toString()
-        if (connection.setComposingText(symbol, 1)) {
+        // Keep the editor from reporting the intermediate cursor between Hangul
+        // finalization and the first punctuation mark as a separate selection change.
+        connection.beginBatchEdit()
+        try {
+            if (!continuing) finish(connection)
+            val symbol = symbols[index].toString()
             punctuationComposition = PunctuationComposition(symbols, index)
             pendingCursor = if (cursor < 0) -1 else cursor + if (continuing) 0 else symbol.length
-        } else {
-            finish(connection)
+            if (!connection.setComposingText(symbol, 1)) finish(connection)
+        } finally {
+            connection.endBatchEdit()
         }
     }
 

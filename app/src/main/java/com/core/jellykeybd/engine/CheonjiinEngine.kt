@@ -109,6 +109,9 @@ class CheonjiinEngine {
                 initial = carried
                 vowelKeys = stroke.toString()
             }
+            // A third dot cycles back to one, without starting a new syllable.
+            stroke == 'ㆍ' && vowelKeys.endsWith("ㆍㆍ") ->
+                vowelKeys = vowelKeys.dropLast(1)
             combined in prefixes -> vowelKeys = combined
             else -> {
                 committed = composing
@@ -126,6 +129,7 @@ class CheonjiinEngine {
             pendingInitial != null -> pendingInitial = null
             finalSecond != null -> finalSecond = null
             finalFirst != null -> finalFirst = null
+            initial == null && vowelKeys == "ㆍㆍ" -> vowelKeys = ""
             vowelKeys.isNotEmpty() -> vowelKeys = vowelKeys.dropLast(1)
             else -> initial = null
         }

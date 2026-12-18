@@ -14,10 +14,12 @@ class InputSessionTest {
     }
 
     private val edits = mutableListOf<String>()
+    private val calls = mutableListOf<String>()
     private val editor = Proxy.newProxyInstance(
         InputConnection::class.java.classLoader,
         arrayOf(InputConnection::class.java)
     ) { _, method, args ->
+        calls.add(method.name)
         when (method.name) {
             "setComposingText", "commitText" -> edits.add("${method.name}:${args?.get(0)}")
             "finishComposingText" -> edits.add(method.name)
@@ -123,6 +125,24 @@ class InputSessionTest {
         session.space(editor, finishCompositionFirst = true)
 
         assertEquals(listOf("finishComposingText", "setComposingText:.", "finishComposingText"), edits)
+    }
+
+    @Test fun firstPunctuationAfterGanadaStaysInTheSameEditorBatch() {
+        session.selection(editor, 0, 0, -1)
+        for (group in listOf("ㄱㅋㄲ", "ㄴㄹ", "ㄷㅌㄸ")) {
+            session.consonant(editor, group, 650)
+            session.vowel(editor, 'ㅣ')
+            session.vowel(editor, 'ㆍ')
+        }
+        session.selection(editor, 3, 3, 3)
+        calls.clear()
+        edits.clear()
+        session.punctuation(editor, ".,?!")
+        assertEquals(listOf("beginBatchEdit", "finishComposingText", "setComposingText", "endBatchEdit"), calls)
+        session.selection(editor, 4, 4, 4)
+        repeat(4) { session.punctuation(editor, ".,?!") }
+        assertEquals(listOf("finishComposingText", "setComposingText:.", "setComposingText:,",
+            "setComposingText:?", "setComposingText:!", "setComposingText:."), edits)
     }
 
     @Test fun backspaceRemovesThePendingSymbolAndResetsTheCycle() {
