@@ -44,7 +44,7 @@ internal class KeyboardView(
     private val onKey: (Key) -> Unit,
     private val moveCursor: (Int) -> Unit,
     private val readClipboard: () -> ClipboardSnapshot,
-    private val onPasteClip: (ClipboardContent) -> Unit,
+    private val onPasteClip: (ClipboardContent) -> Boolean,
     private val isPinned: (ClipboardContent) -> Boolean,
     private val onPinClip: (Set<ClipboardContent>) -> Unit,
     private val onDeleteClips: (Set<ClipboardContent>) -> Unit,
@@ -93,9 +93,14 @@ internal class KeyboardView(
     private val toolbar = RectF()
     private var suggestions = emptyList<String>()
     private var showSuggestionTools = false
+    private var quickClip: ClipboardContent? = null
+    private val quickPaste = RectF()
+    private val quickClose = RectF()
+    private var pressedQuickClip: ClipboardContent? = null
+    private val showingQuickClip get() = activePanel == null && clipboardAvailable && quickClip != null
     private var pressedSuggestion: Key? = null
     private val showingSuggestions: Boolean
-        get() = activePanel == null && suggestions.isNotEmpty() && !showSuggestionTools
+        get() = activePanel == null && suggestions.isNotEmpty() && !showSuggestionTools && !showingQuickClip
     private val reset = RectF()
     private val settings = RectF()
     private val emoji = RectF()
@@ -195,6 +200,8 @@ internal class KeyboardView(
 
     private val accessibility = object : ExploreByTouchHelper(this) {
         override fun getVirtualViewAt(x: Float, y: Float): Int = when {
+            quickClose.contains(x, y) -> QUICK_CLOSE_ID
+            quickPaste.contains(x, y) -> QUICK_PASTE_ID
             reset.contains(x, y) -> RESET_ID
             settings.contains(x, y) -> SETTINGS_ID
             emoji.contains(x, y) -> EMOJI_ID
@@ -204,6 +211,10 @@ internal class KeyboardView(
 
         override fun getVisibleVirtualViews(ids: MutableList<Int>) {
             ids.addAll(targets.indices)
+            if (!quickPaste.isEmpty) {
+                ids.add(QUICK_PASTE_ID)
+                ids.add(QUICK_CLOSE_ID)
+            }
             if (!panel.isEmpty && activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
                 ids.add(RESET_ID)
                 ids.add(SETTINGS_ID)
@@ -220,6 +231,8 @@ internal class KeyboardView(
                 SETTINGS_ID -> settings
                 EMOJI_ID -> emoji
                 CLIPBOARD_ID -> clipboard
+                QUICK_PASTE_ID -> quickPaste
+                QUICK_CLOSE_ID -> quickClose
                 else -> target?.bounds ?: RectF()
             }
             val rectangle = Rect()
@@ -230,6 +243,8 @@ internal class KeyboardView(
                 SETTINGS_ID -> "키보드 설정"
                 EMOJI_ID -> "이모지 목록"
                 CLIPBOARD_ID -> "클립보드 목록"
+                QUICK_PASTE_ID -> "붙여넣기: " + quickLabel()
+                QUICK_CLOSE_ID -> "빠른 붙여넣기 닫기"
                 else -> when (target?.key?.action) {
                     KeyAction.PASTE_CLIP -> target.key.label + if (target.clip?.let(isPinned) == true) ", 고정됨" else ""
                     KeyAction.DELETE -> "삭제"
@@ -313,6 +328,8 @@ internal class KeyboardView(
                 SETTINGS_ID -> onSettings()
                 EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
                 CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
+                QUICK_PASTE_ID -> pasteQuickClip()
+                QUICK_CLOSE_ID -> dismissQuickClip()
                 else -> activate(targets.getOrNull(id) ?: return false)
             }
             return true
@@ -325,6 +342,7 @@ internal class KeyboardView(
 
     fun setBoard(mode: KeyboardMode, shift: ShiftState, enterLabel: String, canUseClipboard: Boolean) {
         if (!canUseClipboard) {
+            quickClip = null
             recentSnapshot = emptyList()
             cachedColumns = 0
         }
@@ -361,7 +379,34 @@ internal class KeyboardView(
         buildTargets()
     }
 
+    fun showQuickClip(item: ClipboardContent?) {
+        if (!clipboardAvailable || activePanel == KeyboardPanel.CLIPBOARD) return
+        if (item == null) { dismissQuickClip(); return }
+        quickClip = item
+        buildTargets()
+        invalidate()
+    }
+
+    private fun dismissQuickClip() {
+        if (quickClip == null) return
+        quickClip = null
+        buildTargets()
+        invalidate()
+    }
+
+    private fun pasteQuickClip() {
+        val item = quickClip ?: return
+        if (onPasteClip(item) && quickClip == item) dismissQuickClip()
+    }
+
+    private fun quickLabel() = when (val item = quickClip) {
+        is ClipboardContent.Text -> item.value.replace(Regex("\\s+"), " ").trim().take(512)
+        is ClipboardContent.Image -> "붙여넣기"
+        null -> ""
+    }
+
     fun updateClipboard(snapshot: ClipboardSnapshot) {
+        if (quickClip?.let { it !in snapshot.items } == true) dismissQuickClip()
         if (activePanel != KeyboardPanel.CLIPBOARD) return
         if (clipboardSnapshot != snapshot) {
             clipboardSnapshot = snapshot
@@ -381,7 +426,9 @@ internal class KeyboardView(
             return
         }
         if (panel == KeyboardPanel.CLIPBOARD && !clipboardAvailable) return
+        if (panel == KeyboardPanel.CLIPBOARD) dismissQuickClip()
         resetClipSelection()
+        activePanel = panel
         clipboardSnapshot = if (panel == KeyboardPanel.CLIPBOARD) readClipboard() else ClipboardSnapshot()
         panelPage = 0
         emojiScroll = 0f
@@ -482,6 +529,8 @@ internal class KeyboardView(
     }
 
     private fun buildTargets() {
+        quickPaste.setEmpty()
+        quickClose.setEmpty()
         val availableHeight = (height - navigationBottom).coerceAtLeast(0)
         // A vertical drag changes the IME's measured height. Fit the drawing to that height
         // without rebuilding the drag geometry or replacing the requested placement.
@@ -533,7 +582,14 @@ internal class KeyboardView(
             val heightWeight = visibleRows.sumOf { it.heightWeight.toDouble() }.toFloat()
             val heightUnit = (panel.bottom - toolbar.bottom - dp(4f)).coerceAtLeast(1f) / heightWeight
             addRows(visibleRows, toolbar.bottom, heightUnit)
-            if (showingSuggestions) {
+            if (showingQuickClip) {
+                val left = clipboard.right + dp(3f)
+                val right = reset.left - dp(3f)
+                if (right - left >= dp(48f)) {
+                    quickPaste.set(left, toolbar.top + dp(2f), right - dp(20f), toolbar.bottom - dp(2f))
+                    quickClose.set(quickPaste.right, toolbar.top, right, toolbar.bottom)
+                }
+            } else if (showingSuggestions) {
                 listOf(emoji, clipboard, settings, reset).forEach { it.setEmpty() }
                 targets.add(Target(
                     RectF(toolbar.left, buttonTop, toolbar.left + actionWidth, toolbar.bottom),
@@ -968,6 +1024,7 @@ internal class KeyboardView(
                 drawToolbarButton(canvas, clipboard, ToolbarIcon.CLIPBOARD, colors, pressed = toolPressed == CLIPBOARD_ID)
             }
         }
+        if (!quickPaste.isEmpty) drawQuickClip(canvas, colors)
         if (activePanel == KeyboardPanel.CLIPBOARD) {
             val visible = if (confirmingClipDeletion) backdrop else targets
             paint.color = utility
@@ -1282,6 +1339,42 @@ internal class KeyboardView(
         }
     }
 
+    private fun drawQuickClip(canvas: Canvas, colors: Colors) {
+        val item = quickClip ?: return
+        val bubble = RectF(quickPaste.left, quickPaste.top, quickClose.right, quickPaste.bottom)
+        paint.style = Paint.Style.FILL
+        paint.color = if (toolPressed == QUICK_PASTE_ID) colors.active else
+            ColorUtils.blendARGB(colors.panel, colors.active, .65f)
+        canvas.drawRoundRect(bubble, dp(13f), dp(13f), paint)
+        val iconSide = minOf(dp(20f), quickPaste.height() - dp(4f))
+        val icon = RectF(bubble.left + dp(5f), bubble.centerY() - iconSide / 2,
+            bubble.left + dp(5f) + iconSide, bubble.centerY() + iconSide / 2)
+        if (item is ClipboardContent.Image) {
+            val bitmap = item.thumbnail
+            val scale = minOf(icon.width() / bitmap.width, icon.height() / bitmap.height)
+            val w = bitmap.width * scale / 2f
+            val h = bitmap.height * scale / 2f
+            val fit = RectF(icon.centerX() - w, icon.centerY() - h, icon.centerX() + w, icon.centerY() + h)
+            canvas.drawBitmap(bitmap, null, fit, imagePaint)
+        } else {
+            drawToolbarButton(canvas, icon, ToolbarIcon.CLIPBOARD, colors)
+        }
+        paint.color = colors.text
+        paint.typeface = Typeface.DEFAULT
+        paint.textAlign = Paint.Align.LEFT
+        paint.textSize = dp(13f)
+        val x = icon.right + dp(4f)
+        val room = (quickPaste.right - x - dp(2f)).coerceAtLeast(0f)
+        val label = TextUtils.ellipsize(quickLabel(), paint, room, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(label, x, bubble.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
+        val cx = quickClose.centerX()
+        val cy = quickClose.top + dp(8f)
+        paint.color = colors.secondaryText
+        paint.strokeWidth = dp(1.5f)
+        canvas.drawLine(cx - dp(3f), cy - dp(3f), cx + dp(3f), cy + dp(3f), paint)
+        canvas.drawLine(cx + dp(3f), cy - dp(3f), cx - dp(3f), cy + dp(3f), paint)
+    }
+
     private fun drawToolbarButton(
         canvas: Canvas,
         bounds: RectF,
@@ -1370,6 +1463,7 @@ internal class KeyboardView(
                 val edge = dp(10f)
                 val top = event.y < toolbar.top
                 toolPressed = toolbarActionAt(event.x, event.y)
+                pressedQuickClip = quickClip
                 pressed = targets.indexOfFirst { it.bounds.contains(event.x, event.y) }
                 pressedSuggestion = targets.getOrNull(pressed)?.key?.takeIf {
                     it.action == KeyAction.SUGGESTION || it.action == KeyAction.SUGGESTION_TOOLS
@@ -1472,6 +1566,8 @@ internal class KeyboardView(
                         SETTINGS_ID -> onSettings()
                         EMOJI_ID -> togglePanel(KeyboardPanel.EMOJI)
                         CLIPBOARD_ID -> togglePanel(KeyboardPanel.CLIPBOARD)
+                        QUICK_PASTE_ID -> if (pressedQuickClip == quickClip) pasteQuickClip()
+                        QUICK_CLOSE_ID -> if (pressedQuickClip == quickClip) dismissQuickClip()
                     }
                 } else if (target?.clip != null) {
                     clipboardPress.release(event.eventTime - event.downTime)
@@ -1586,6 +1682,8 @@ internal class KeyboardView(
         Build.VERSION.SDK_INT >= 33 && flags and MotionEvent.FLAG_CANCELED != 0
 
     private fun toolbarActionAt(x: Float, y: Float) = when {
+        quickClose.contains(x, y) -> QUICK_CLOSE_ID
+        quickPaste.contains(x, y) -> QUICK_PASTE_ID
         emoji.contains(x, y) -> EMOJI_ID
         clipboardAvailable && clipboard.contains(x, y) -> CLIPBOARD_ID
         reset.contains(x, y) -> RESET_ID
@@ -1784,5 +1882,8 @@ internal class KeyboardView(
         const val SETTINGS_ID = 1001
         const val EMOJI_ID = 1003
         const val CLIPBOARD_ID = 1004
+        const val QUICK_PASTE_ID = 1005
+        const val QUICK_CLOSE_ID = 1006
     }
 }
+

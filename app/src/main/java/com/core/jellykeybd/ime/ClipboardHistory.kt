@@ -40,7 +40,8 @@ internal class ClipboardHistory(
     private val context: Context,
     private val clipboard: ClipboardManager,
     private val scope: CoroutineScope,
-    private val onChanged: (ClipboardSnapshot) -> Unit
+    private val onChanged: (ClipboardSnapshot) -> Unit,
+    private val onNewClip: (ClipboardContent?) -> Unit
 ) {
     private val clips = mutableListOf<ClipboardContent>()
     private val pinned = mutableSetOf<ClipboardContent>()
@@ -90,6 +91,7 @@ internal class ClipboardHistory(
                 ?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         ) {
             lastText = null
+            if (description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true) onNewClip(null)
             resetImageSource()
             return snapshot
         }
@@ -106,11 +108,14 @@ internal class ClipboardHistory(
             texts.asReversed().forEach { add(ClipboardContent.Text(it)) }
             saveHistory()
             onChanged(snapshot)
+            val newest = ClipboardContent.Text(texts.first())
+            if (newest in clips) onNewClip(newest)
         }
         lastText = textIdentity
 
         val uris = entries.mapNotNull { item ->
-            item.uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+            item.uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT &&
+                it.authority != "${context.packageName}.clipboard" }
         }.distinct()
         val mime = clip.description.filterMimeTypes("image/*")?.firstOrNull { '*' !in it }
         val identity = uris to timestamp
@@ -128,6 +133,8 @@ internal class ClipboardHistory(
     }
 
     private fun resetImageSource() {
+        captureJob?.cancel()
+        captureJob = null
         imageSource = null
         readUris.clear()
         changeReadState(ClipboardReadState.READY)
@@ -150,6 +157,7 @@ internal class ClipboardHistory(
                     add(image)
                     saveHistory()
                     onChanged(snapshot)
+                    if (imageSource == identity && image in clips) onNewClip(image)
                 }
             }
             if (imageSource == identity) {
@@ -166,6 +174,68 @@ internal class ClipboardHistory(
         if (readState == state) return
         readState = state
         onChanged(snapshot)
+    }
+
+    suspend fun importScreenshot(candidate: ScreenshotClips.Candidate, canImport: () -> Boolean) {
+        if (restoring || !canImport()) return
+        val id = "${candidate.uri}:${candidate.addedMs}"
+        if (id in store.getStringSet("screenshots_seen", emptySet()).orEmpty()) return
+        // Let an already published system image finish first.
+        capture(retryImages = true)
+        captureJob?.join()
+        if (!canImport()) return
+        val image = captureImage(candidate.uri, candidate.mime) ?: return
+        var retained = false
+        try {
+            // The exact same OS screenshot can arrive through both clipboard and MediaStore.
+            val existing = clips.filterIsInstance<ClipboardContent.Image>().map { it.file }
+            val duplicate = withContext(Dispatchers.IO) {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                fun hash(file: File): ByteArray {
+                    digest.reset()
+                    file.inputStream().use { input ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    return digest.digest()
+                }
+                val expected = hash(image.file)
+                existing.any { file ->
+                    file.length() == image.file.length() &&
+                        runCatching { hash(file).contentEquals(expected) }.getOrDefault(false)
+                }
+            }
+            if (!canImport()) return
+            val seen = store.getStringSet("screenshots_seen", emptySet()).orEmpty().toList()
+            store.edit().putStringSet("screenshots_seen", (seen.takeLast(39) + id).toSet()).apply()
+            if (duplicate) return
+            add(image)
+            retained = image in clips
+            if (!retained) return
+            saveHistory()
+            onChanged(snapshot)
+            val current = clipboard.primaryClipDescription
+            val timestamp = if (Build.VERSION.SDK_INT >= 26) current?.timestamp ?: 0L else 0L
+            // Never replace a copy made after this screenshot or a sensitive clip.
+            if (current?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) != true &&
+                (current == null || (timestamp > 0L && timestamp < candidate.addedMs))) {
+                try {
+                    clipboard.setPrimaryClip(android.content.ClipData("스크린샷",
+                        arrayOf(image.mimeType), android.content.ClipData.Item(shareUri(image))))
+                    val newTimestamp = if (Build.VERSION.SDK_INT >= 26)
+                        clipboard.primaryClipDescription?.timestamp ?: 0L else 0L
+                    savedImageTimestamp = newTimestamp
+                    saveHistory()
+                } catch (_: SecurityException) { /* Local history is still available. */ }
+            }
+            if (timestamp <= candidate.addedMs + 999) onNewClip(image)
+        } finally {
+            if (!retained) image.file.delete()
+        }
     }
 
     fun isPinned(item: ClipboardContent): Boolean = item in pinned
@@ -361,3 +431,4 @@ internal class ClipboardHistory(
         const val SHARE_GRACE_MS = 5 * 60 * 1000L
     }
 }
+

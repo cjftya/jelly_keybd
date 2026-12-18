@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <application android:allowBackup="false" android:icon="@drawable/ic_jelly"
         android:label="@string/app_name" android:theme="@style/AppTheme">
         <activity android:name=".settings.SettingsActivity" android:exported="true"
@@ -23,3 +26,4 @@
         </service>
     </application>
 </manifest>
+

@@ -3,6 +3,9 @@ package com.core.jellykeybd.ime
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
@@ -53,6 +56,7 @@ class JellyInputMethodService : InputMethodService() {
         if (info == null || clipboardAllowed(info)) clipboardHistory.capture()
     }
     private var keyboard: KeyboardView? = null
+    private var pendingQuickClip: ClipboardContent? = null
     private var preferredLanguage = Board.KOREAN
     private val mode = KeyboardMode()
     private val shift = KeyboardShift()
@@ -60,6 +64,11 @@ class JellyInputMethodService : InputMethodService() {
     private val touchBounds = Rect()
     private val location = IntArray(2)
     private var inputViewActive = false
+    private var screenshotJob: Job? = null
+    private var screenshotObserverRegistered = false
+    private val screenshotObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { scheduleScreenshotScan() }
+    }
     private var suggestionJob: Job? = null
     private var suggestionContext: SuggestionContext? = null
     private var suggestedWords = emptyList<String>()
@@ -69,13 +78,26 @@ class JellyInputMethodService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         clipboard = getSystemService(ClipboardManager::class.java)
-        clipboardHistory = ClipboardHistory(this, clipboard, scope) { keyboard?.updateClipboard(it) }
+        clipboardHistory = ClipboardHistory(this, clipboard, scope, { snapshot ->
+            if (pendingQuickClip?.let { it !in snapshot.items } == true) pendingQuickClip = null
+            keyboard?.updateClipboard(snapshot)
+        }) { item ->
+            if (item == null) {
+                pendingQuickClip = null
+                keyboard?.showQuickClip(null)
+            } else if (inputViewActive && keyboard != null) {
+                keyboard?.showQuickClip(item)
+            } else {
+                pendingQuickClip = item
+            }
+        }
         clipboard.addPrimaryClipChangedListener(clipboardListener)
         repository = PreferencesRepository(this)
         scope.launch {
             repository.values.collect {
                 val layoutChanged = preferences.koreanLayout != it.koreanLayout
                 val suggestionsChanged = preferences.showSuggestions != it.showSuggestions
+                val screenshotsChanged = preferences.screenshotClipsSince != it.screenshotClipsSince
                 preferences = it
                 keyboard?.setPreferences(it)
                 if (layoutChanged) {
@@ -91,6 +113,7 @@ class JellyInputMethodService : InputMethodService() {
                     updateKeyboard()
                 }
                 if (layoutChanged || suggestionsChanged) refreshSuggestions()
+                if (screenshotsChanged) updateScreenshotObserver()
             }
         }
     }
@@ -137,6 +160,7 @@ class JellyInputMethodService : InputMethodService() {
         clearSuggestions()
         session.start(attribute)
         info = attribute
+        updateScreenshotObserver()
         keyboard?.closePanel()
         shift.cancelDoubleTap()
         if (!restarting) {
@@ -150,17 +174,22 @@ class JellyInputMethodService : InputMethodService() {
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(attribute, restarting)
         inputViewActive = true
+        if (clipboardAllowed(attribute)) pendingQuickClip?.let { keyboard?.showQuickClip(it) }
+        pendingQuickClip = null
         refreshSuggestions()
-        if (clipboardAllowed(attribute)) clipboardHistory.capture()
+        if (clipboardAllowed(attribute)) clipboardHistory.capture(retryImages = true)
+        updateScreenshotObserver()
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
-        if (clipboardAllowed(info)) clipboardHistory.capture()
+        if (clipboardAllowed(info)) clipboardHistory.capture(retryImages = true)
+        updateScreenshotObserver()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         inputViewActive = false
+        updateScreenshotObserver()
         clearSuggestions()
         keyboard?.closePanel()
         keyboard?.stopInput()
@@ -171,6 +200,7 @@ class JellyInputMethodService : InputMethodService() {
 
     override fun onFinishInput() {
         inputViewActive = false
+        updateScreenshotObserver()
         clearSuggestions()
         keyboard?.closePanel()
         keyboard?.stopInput()
@@ -220,10 +250,49 @@ class JellyInputMethodService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        stopScreenshotObserver()
         clipboard.removePrimaryClipChangedListener(clipboardListener)
         clipboardHistory.close()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun canImportScreenshots() = inputViewActive && clipboardAllowed(info) &&
+        preferences.screenshotClipsSince > 0L && ScreenshotClips.hasFullAccess(this)
+
+    private fun updateScreenshotObserver() {
+        if (!canImportScreenshots()) {
+            stopScreenshotObserver()
+            return
+        }
+        if (!screenshotObserverRegistered) {
+            try {
+                contentResolver.registerContentObserver(ScreenshotClips.collection, true, screenshotObserver)
+                screenshotObserverRegistered = true
+            } catch (_: SecurityException) { return }
+        }
+        scheduleScreenshotScan()
+    }
+
+    private fun stopScreenshotObserver() {
+        screenshotJob?.cancel()
+        screenshotJob = null
+        if (screenshotObserverRegistered) {
+            contentResolver.unregisterContentObserver(screenshotObserver)
+            screenshotObserverRegistered = false
+        }
+    }
+
+    private fun scheduleScreenshotScan() {
+        if (!canImportScreenshots()) return
+        screenshotJob?.cancel()
+        screenshotJob = scope.launch {
+            delay(450)
+            ScreenshotClips.recent(this@JellyInputMethodService, preferences.screenshotClipsSince)
+                .forEach { candidate ->
+                    clipboardHistory.importScreenshot(candidate, ::canImportScreenshots)
+                }
+        }
     }
 
     private fun handleKey(key: Key) {
@@ -357,19 +426,22 @@ class JellyInputMethodService : InputMethodService() {
         }
     }
 
-    private fun pasteClip(item: ClipboardContent) {
-        val editor = info ?: return
-        if (!clipboardAllowed(editor)) return
-        val connection = currentInputConnection ?: return
+    private fun pasteClip(item: ClipboardContent): Boolean {
+        val editor = info ?: return false
+        if (!clipboardAllowed(editor)) return false
+        val connection = currentInputConnection ?: return false
         when (item) {
-            is ClipboardContent.Text -> session.text(connection, item.value)
+            is ClipboardContent.Text -> {
+                session.finish(connection)
+                if (!connection.commitText(item.value, 1)) return false
+            }
             is ClipboardContent.Image -> {
                 val supported = EditorInfoCompat.getContentMimeTypes(editor).any {
                     ClipDescription.compareMimeTypes(item.mimeType, it)
                 }
                 if (!supported) {
                     Toast.makeText(this, "이 입력칸은 이미지 붙여넣기를 지원하지 않아요", Toast.LENGTH_SHORT).show()
-                    return
+                    return false
                 }
                 session.finish(connection)
                 val content = InputContentInfoCompat(
@@ -380,12 +452,13 @@ class JellyInputMethodService : InputMethodService() {
                     )
                 ) {
                     Toast.makeText(this, "이미지를 붙여넣을 수 없어요", Toast.LENGTH_SHORT).show()
-                    return
+                    return false
                 }
             }
         }
         keyboard?.closePanel()
         refreshSuggestions()
+        return true
     }
 
     private fun updateKeyboard() {
@@ -435,3 +508,4 @@ class JellyInputMethodService : InputMethodService() {
         }
     }
 }
+

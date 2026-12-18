@@ -6,6 +6,13 @@ Jelly Keyboard는 폴더블과 태블릿에서 크기를 조절할 수 있는 An
 
 Jelly Keyboard 전용 키로 서명한 설치 파일이에요. 기존 디버그판에서 처음 전환할 때는 서명이 달라 재설치가 필요해요.
 
+## 1.1.3에서 달라진 점
+
+- 도구 모음 중앙에 새로 복사한 텍스트 또는 이미지의 빠른 붙여넣기 버블을 표시해요. 긴 텍스트는 말줄임 처리하며, 붙여넣기 성공 또는 X 버튼을 누르면 버블만 사라져요. 내용은 클립보드 목록에 남아요.
+- 버블이 표시되는 동안 기존 도구 아이콘은 유지하고 추천어보다 버블을 우선 표시해요.
+- 설정의 **클립보드 → 스크린샷 자동 추가**를 켜고 전체 사진 접근 권한을 허용하면 일반 사진이 아닌 새 Screenshots 폴더의 이미지가 클립보드에 추가돼요. 키보드가 활성화된 동안 감지하거나 다시 열 때 최근 2분 이내의 새 스크린샷을 확인해요.
+- Android 시스템 클립보드를 사용하며, 스크린샷 이후 더 최근에 복사한 내용은 덮어쓰지 않아요. 삼성 키보드 등 다른 앱의 자체 기록은 Android에서 공개하지 않아 직접 가져올 수 없어요.
+
 ## 1.1.2에서 달라진 점
 
 - 세로 화면의 미설정 기본 키보드 높이를 화면 높이의 39%로 높이고 최대 324dp로 조정했어요. 가로 화면의 기본 높이와 기존에 저장된 크기는 유지해요.
@@ -111,3 +118,4 @@ sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 AndroidX(Compose, DataStore, Activity, Core, CustomView)와 Kotlin 및 kotlinx.coroutines를 사용해요. Apache 2.0 라이선스 전문은 앱 설정과 [동봉 파일](app/src/main/assets/apache-2.0.txt)에서 확인할 수 있어요. Gradle Wrapper와 JUnit 4는 빌드 및 테스트에 사용해요.
 
 추천어 단어 빈도 목록은 hermitdave의 [FrequencyWords](https://github.com/hermitdave/FrequencyWords)를 가공했어요. 목록은 CC BY-SA 4.0으로 배포해요. [출처 및 변경 사항](app/src/main/assets/suggestions/NOTICE.txt)을 확인할 수 있어요.
+
