@@ -1,6 +1,6 @@
 import pathlib, sqlite3, unittest, tempfile, gzip, shutil
 from build_dictionary import key
-PACK = pathlib.Path(__file__).resolve().parents[1] / 'app/src/main/assets/suggestions/dictionary-v1.db.gz'
+PACK = pathlib.Path(__file__).resolve().parents[1] / 'app/src/main/assets/suggestions/dictionary-v1.pack'
 class TestDictionary(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

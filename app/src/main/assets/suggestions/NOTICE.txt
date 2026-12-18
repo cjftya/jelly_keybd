@@ -18,4 +18,4 @@ https://shiberu.app/english-frequency-list (CC BY-SA 4.0)
 Source credits and methods: ko-README.txt and en-README.txt in this directory.
 Jelly Keyboard filters and deduplicates entries, normalizes lookup keys,
 log-scales occurrence rates and retains missing legacy surface forms.
-The combined dictionary-v1.db.gz is distributed under CC BY-SA 4.0.
+The combined dictionary-v1.pack is distributed under CC BY-SA 4.0.

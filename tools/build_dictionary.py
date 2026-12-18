@@ -56,7 +56,7 @@ def build(data):
     assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
     print(db_path, db_path.stat().st_size, 'bytes')
     db.close()
-    with db_path.open('rb') as source, (ASSETS / 'dictionary-v1.db.gz').open('wb') as target:
+    with db_path.open('rb') as source, (ASSETS / 'dictionary-v1.pack').open('wb') as target:
         with gzip.GzipFile(fileobj=target, mode='wb', filename='', mtime=0, compresslevel=9) as compressed:
             shutil.copyfileobj(source, compressed)
     db_path.unlink()

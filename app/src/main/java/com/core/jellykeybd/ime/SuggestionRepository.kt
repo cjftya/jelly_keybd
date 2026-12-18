@@ -3,6 +3,7 @@ package com.core.jellykeybd.ime
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
 import java.io.File
 import java.util.Locale
 import java.util.zip.GZIPInputStream
@@ -19,20 +20,40 @@ internal class SuggestionRepository private constructor(private val context: Con
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
         override fun onConfigure(db: SQLiteDatabase) {
-            db.execSQL("PRAGMA secure_delete=ON")
+            db.rawQuery("PRAGMA secure_delete=ON", null).use { it.moveToFirst() }
         }
     }
 
     private val dictionary by lazy {
-        val path = File(context.noBackupFilesDir, "dictionary-v1.db")
+        val path = File(context.noBackupFilesDir, "dictionary-v1-installed.db")
         if (!path.exists()) {
-            val pending = File(path.parentFile, "dictionary-v1.tmp")
-            GZIPInputStream(context.assets.open("suggestions/dictionary-v1.db.gz")).use { input ->
+            val pending = File(path.parentFile, "dictionary-v1-installed.tmp")
+            // AAPT strips the .gz suffix and decompresses those assets. Use a stable .pack name.
+            GZIPInputStream(context.assets.open("suggestions/dictionary-v1.pack")).use { input ->
                 pending.outputStream().use { output -> input.copyTo(output) }
             }
             check(pending.renameTo(path)) { "Could not install dictionary" }
         }
-        SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READONLY)
+        SQLiteDatabase.openDatabase(path.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+    }
+
+    private val legacyKorean by lazy { loadLegacy(true) }
+    private val legacyEnglish by lazy { loadLegacy(false) }
+
+    private fun loadLegacy(korean: Boolean): SuggestionDictionary {
+        val language = if (korean) "ko" else "en"
+        return context.assets.open("suggestions/$language-words.txt").bufferedReader().useLines {
+            SuggestionDictionary(it, korean)
+        }
+    }
+
+    private inline fun readSource(source: String, read: () -> Unit) {
+        try {
+            read()
+        } catch (failure: Exception) {
+            // Never log entered words or database query arguments.
+            Log.w("JellySuggestions", "$source unavailable: ${failure.javaClass.simpleName}")
+        }
     }
 
     @Synchronized
@@ -45,7 +66,7 @@ internal class SuggestionRepository private constructor(private val context: Con
         if (key.isEmpty()) return emptyList()
         val args = arrayOf(language, key, prefixUpperBound(key))
         val candidates = mutableListOf<String>()
-        if (personalized) {
+        if (personalized) readSource("personal dictionary") {
             val now = System.currentTimeMillis()
             personal.readableDatabase.rawQuery("""
                 SELECT word FROM personal_words
@@ -57,11 +78,18 @@ internal class SuggestionRepository private constructor(private val context: Con
                 while (cursor.moveToNext()) candidates.add(cursor.getString(0))
             }
         }
-        dictionary.rawQuery("""
+        var baseAvailable = false
+        readSource("indexed dictionary") {
+            dictionary.rawQuery("""
             SELECT word FROM words WHERE language=? AND search_key>=? AND search_key<?
             ORDER BY score DESC, word LIMIT 12
-        """.trimIndent(), args).use { cursor ->
-            while (cursor.moveToNext()) candidates.add(cursor.getString(0))
+            """.trimIndent(), args).use { cursor ->
+                while (cursor.moveToNext()) candidates.add(cursor.getString(0))
+            }
+            baseAvailable = true
+        }
+        if (!baseAvailable) readSource("legacy dictionary") {
+            candidates.addAll((if (korean) legacyKorean else legacyEnglish).suggest(context))
         }
         return candidates.map { SuggestionDictionary.matchCase(it, context.prefix, korean) }
             .distinctBy { if (korean) it else it.lowercase(Locale.ROOT) }.take(3)
