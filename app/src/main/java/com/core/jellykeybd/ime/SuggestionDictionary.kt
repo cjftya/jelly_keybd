@@ -29,14 +29,14 @@ internal class SuggestionDictionary(words: Sequence<String>, private val korean:
     private val entries = words.mapNotNull { line ->
         val word = line.substringBefore('\t')
         val count = line.substringAfter('\t', "").toIntOrNull() ?: return@mapNotNull null
-        Word(word, lookupKey(word), count)
+        Word(word, lookupKey(word, korean), count)
     }.sortedBy(Word::key).toList()
 
     fun suggest(context: SuggestionContext): List<String> {
         if (context.prefix.isEmpty()) {
             return if (korean) koreanNext[context.previousWord].orEmpty() else englishNext[context.previousWord].orEmpty()
         }
-        val key = lookupKey(context.prefix)
+        val key = lookupKey(context.prefix, korean)
         if (key.isEmpty()) return emptyList()
         val found = entries.binarySearchBy(key, selector = Word::key)
         var first = if (found < 0) -found - 1 else found
@@ -50,31 +50,32 @@ internal class SuggestionDictionary(words: Sequence<String>, private val korean:
             else if (best.size < 3) best.add(entry)
             if (best.size > 3) best.removeAt(3)
         }
-        return best.map { matchCase(it.text, context.prefix) }
+        return best.map { matchCase(it.text, context.prefix, korean) }
     }
 
-    private fun lookupKey(word: String): String = if (!korean) word.lowercase(Locale.ROOT) else buildString {
-        for (char in word) {
-            if (char !in '가'..'힣') {
-                append(char)
-                continue
+    companion object {
+        fun lookupKey(word: String, korean: Boolean): String = if (!korean) word.lowercase(Locale.ROOT) else buildString {
+            for (char in word) {
+                if (char !in '가'..'힣') {
+                    append(char)
+                    continue
+                }
+                val index = char - '가'
+                append(INITIALS[index / 588])
+                append(VOWELS[index % 588 / 28])
+                val final = index % 28
+                if (final != 0) append(FINALS[final - 1])
             }
-            val index = char - '가'
-            append(INITIALS[index / 588])
-            append(VOWELS[index % 588 / 28])
-            val final = index % 28
-            if (final != 0) append(FINALS[final - 1])
         }
-    }
 
-    private fun matchCase(word: String, prefix: String): String = when {
-        korean -> word
-        prefix.length > 1 && prefix.filter(Char::isLetter).all(Char::isUpperCase) -> word.uppercase(Locale.ROOT)
-        prefix.first().isUpperCase() -> word.replaceFirstChar(Char::uppercaseChar)
-        else -> word
-    }
+        fun matchCase(word: String, prefix: String, korean: Boolean): String = when {
+            korean -> word
+            prefix.length > 1 && prefix.filter(Char::isLetter).all(Char::isUpperCase) -> word.uppercase(Locale.ROOT)
+            prefix.first().isUpperCase() -> word.replaceFirstChar(Char::uppercaseChar)
+            else -> word
+        }
 
-    private companion object {
+
         const val INITIALS = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
         const val VOWELS = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
         const val FINALS = "ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"

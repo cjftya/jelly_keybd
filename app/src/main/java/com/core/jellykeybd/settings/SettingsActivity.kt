@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.core.jellykeybd.ime.ScreenshotClips
+import com.core.jellykeybd.ime.SuggestionRepository
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -82,6 +83,8 @@ class SettingsActivity : ComponentActivity() {
             }
             var sample by remember { mutableStateOf("") }
             var license by remember { mutableStateOf<String?>(null) }
+            var resetPersonal by remember { mutableStateOf(false) }
+            var resetMessage by remember { mutableStateOf<String?>(null) }
             var fontScale by remember(preferences.fontScale) { mutableFloatStateOf(preferences.fontScale) }
             var interval by remember(preferences.tapInterval) { mutableFloatStateOf(preferences.tapInterval.toFloat()) }
             val dark = preferences.theme == KeyboardTheme.DARK ||
@@ -119,6 +122,16 @@ class SettingsActivity : ComponentActivity() {
                                 Text("추천어 표시")
                                 Switch(preferences.showSuggestions, { scope.launch { repository.suggestions(it) } })
                             }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("개인화 학습", Modifier.weight(1f))
+                                Switch(preferences.learnSuggestions, { scope.launch { repository.learning(it) } },
+                                    enabled = preferences.showSuggestions)
+                            }
+                            Text("확정한 단어와 선택한 추천어를 기기에만 저장해요. 민감한 입력란은 학습하지 않아요.",
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { resetPersonal = true }) { Text("개인화 사전 초기화") }
+                            resetMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                         SettingsGroup("클립보드") {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,7 +185,7 @@ class SettingsActivity : ComponentActivity() {
                         TextButton(onClick = {
                             scope.launch {
                                 license = withContext(Dispatchers.IO) {
-                                    listOf("apache-2.0.txt", "suggestions/NOTICE.txt").joinToString("\n\n") { path ->
+                                    listOf("apache-2.0.txt", "suggestions/NOTICE.txt", "suggestions/ko-README.txt", "suggestions/en-README.txt").joinToString("\n\n") { path ->
                                         assets.open(path).bufferedReader().use { it.readText() }
                                     }
                                 }
@@ -180,6 +193,23 @@ class SettingsActivity : ComponentActivity() {
                         }) { Text("오픈소스 라이선스") }
                         Text("버전 ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                if (resetPersonal) {
+                    AlertDialog(onDismissRequest = { resetPersonal = false },
+                        title = { Text("개인화 사전 초기화") },
+                        text = { Text("학습한 모든 단어를 삭제해요. 기본 사전과 클립보드는 유지돼요.") },
+                        confirmButton = { TextButton(onClick = {
+                            resetPersonal = false
+                            scope.launch {
+                                resetMessage = try {
+                                    withContext(Dispatchers.IO) {
+                                        SuggestionRepository.get(this@SettingsActivity).clearPersonal()
+                                    }
+                                    "개인화 사전을 초기화했어요."
+                                } catch (_: Exception) { "초기화하지 못했어요. 다시 시도해 주세요." }
+                            }
+                        }) { Text("초기화") } },
+                        dismissButton = { TextButton(onClick = { resetPersonal = false }) { Text("취소") } })
                 }
                 license?.let { text ->
                     AlertDialog(

@@ -29,7 +29,8 @@ data class KeyboardPreferences(
     val resetGeneration: Int = 0,
     val koreanLayout: KoreanLayout = KoreanLayout.CHEONJIIN,
     val showSuggestions: Boolean = false,
-    val screenshotClipsSince: Long = 0L
+    val screenshotClipsSince: Long = 0L,
+    val learnSuggestions: Boolean = true
 )
 
 class PreferencesRepository(context: Context) {
@@ -37,6 +38,7 @@ class PreferencesRepository(context: Context) {
     private val koreanLayout = stringPreferencesKey("korean_layout")
     private val screenshots = androidx.datastore.preferences.core.longPreferencesKey("screenshot_clips_since")
     private val suggestions = booleanPreferencesKey("show_suggestions")
+    private val learning = booleanPreferencesKey("learn_suggestions")
     private val theme = stringPreferencesKey("theme")
     private val font = floatPreferencesKey("font")
     private val haptics = intPreferencesKey("haptics")
@@ -64,12 +66,14 @@ class PreferencesRepository(context: Context) {
             preferences[generation] ?: 0,
             KoreanLayout.entries.firstOrNull { it.name == preferences[koreanLayout] } ?: KoreanLayout.CHEONJIIN,
             preferences[suggestions] ?: false,
-            preferences[screenshots] ?: 0L
+            preferences[screenshots] ?: 0L,
+            preferences[learning] ?: true
         )
     }
 
     suspend fun koreanLayout(value: KoreanLayout) { store.edit { it[koreanLayout] = value.name } }
     suspend fun suggestions(enabled: Boolean) { store.edit { it[suggestions] = enabled } }
+    suspend fun learning(enabled: Boolean) { store.edit { it[learning] = enabled } }
     suspend fun screenshotClips(enabled: Boolean) { store.edit { it[screenshots] = if (enabled) System.currentTimeMillis() else 0L } }
     suspend fun theme(value: KeyboardTheme) { store.edit { it[theme] = value.name } }
     suspend fun font(value: Float) { store.edit { it[font] = value } }

@@ -36,3 +36,7 @@ google-services.json
 
 # PKCS#12 signing keys
 *.p12
+
+# Python dictionary generation
+__pycache__/
+*.pyc

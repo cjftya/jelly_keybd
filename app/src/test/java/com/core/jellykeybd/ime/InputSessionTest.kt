@@ -165,4 +165,36 @@ class InputSessionTest {
         session.consonant(editor, "ㄱㅋㄲ", 650)
         assertEquals(listOf("setComposingText:ㄱ"), edits)
     }
+
+    @Test fun tracksRepeatedJamoAcrossCheonjiinCompositionBoundaries() {
+        session.learningEnabled = true
+        repeat(3) {
+            session.consonant(editor, "ㄱㅋㄲ", 650)
+            session.consonant(editor, "ㄱㅋㄲ", 650)
+            assertEquals(false, session.space(editor, finishCompositionFirst = true))
+        }
+        assertEquals("ㅋㅋㅋ", session.typedWord)
+        assertEquals(true, session.space(editor, finishCompositionFirst = true))
+    }
+
+    @Test fun tracksQwertyWordsAndResetsOnEditorChange() {
+        session.learningEnabled = true
+        session.selection(editor, 0, 0, -1)
+        session.text(editor, "G")
+        session.selection(editor, 1, 1, -1)
+        session.text(editor, "i")
+        session.selection(editor, 2, 2, -1)
+        session.text(editor, "t")
+        assertEquals("Git", session.typedWord)
+        session.start(null)
+        assertEquals("", session.typedWord)
+    }
+
+    @Test fun disablesTrackingInPrivateFields() {
+        session.learningEnabled = true
+        session.text(editor, "test")
+        session.learningEnabled = false
+        session.text(editor, "secret")
+        assertEquals("", session.typedWord)
+    }
 }
