@@ -11,14 +11,12 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
-import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.core.view.inputmethod.EditorInfoCompat
@@ -220,7 +218,7 @@ class JellyInputMethodService : InputMethodService() {
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        session.selection(currentInputConnection, newSelStart, newSelEnd, candidatesEnd)
+        session.selection(currentInputConnection, newSelStart, newSelEnd, candidatesEnd, oldSelEnd)
         refreshSuggestions()
     }
 
@@ -388,8 +386,11 @@ class JellyInputMethodService : InputMethodService() {
         scope.launch(Dispatchers.IO) {
             try {
                 suggestionRepository.learn(word, korean, selected)
-            } catch (_: Exception) {
-                // A storage failure must not interrupt typing.
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // SQLite messages can contain private input. Log the type only.
+                android.util.Log.w("JellySuggestions", "Learning failed: ${failure.javaClass.simpleName}")
             }
         }
     }
@@ -429,22 +430,6 @@ class JellyInputMethodService : InputMethodService() {
         suggestionContext = null
         suggestedWords = emptyList()
         keyboard?.setSuggestions(emptyList())
-    }
-
-    private fun readSuggestionContext(connection: InputConnection, korean: Boolean): SuggestionContext? {
-        if (Build.VERSION.SDK_INT >= 31) {
-            connection.getSurroundingText(96, 1, 0)?.let {
-                if (it.selectionStart != it.selectionEnd || it.selectionStart !in 0..it.text.length) return null
-                return SuggestionContext.read(
-                    it.text.subSequence(0, it.selectionStart).toString(),
-                    it.text.subSequence(it.selectionEnd, it.text.length).toString(),
-                    korean
-                )
-            }
-        }
-        val before = connection.getTextBeforeCursor(96, 0)?.toString() ?: return null
-        val after = connection.getTextAfterCursor(1, 0)?.toString() ?: return null
-        return SuggestionContext.read(before, after, korean)
     }
 
     private fun suggestionsAllowed(): Boolean {

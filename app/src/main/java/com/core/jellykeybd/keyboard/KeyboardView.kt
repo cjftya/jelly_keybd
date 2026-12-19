@@ -20,7 +20,6 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.VelocityTracker
 import android.widget.OverScroller
 import android.view.WindowInsets
 import androidx.core.graphics.ColorUtils
@@ -62,21 +61,6 @@ internal class KeyboardView(
         val clipDrawBounds: RectF? = null
     )
 
-    private data class Colors(
-        val panel: Int,
-        val key: Int,
-        val utility: Int,
-        val text: Int,
-        val secondaryText: Int,
-        val grip: Int,
-        val accent: Int,
-        val active: Int,
-        val dialog: Int,
-        val destructive: Int
-    )
-
-    private enum class ToolbarIcon { EMOJI, CLIPBOARD, RESET, SETTINGS }
-
     private var preferences = KeyboardPreferences()
     private var geometry: KeyboardGeometry? = null
     private var placement: Placement? = null
@@ -113,15 +97,10 @@ internal class KeyboardView(
     private val settings = RectF()
     private val emoji = RectF()
     private val clipboard = RectF()
+    private val icons = KeyboardIcons(::dp)
     private val scratch = RectF()
     private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val glyph = Path()
-    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        strokeWidth = 1.8f
-    }
     private val imageMask = Path()
     private val imageSource = Rect()
     private var backdrop = emptyList<Target>()
@@ -145,12 +124,6 @@ internal class KeyboardView(
     private var panelFadeStart = 0L
     private var gridRows = emptyList<EmojiGridRow>()
     private var emojiColumns = 8
-    private var emojiVelocity: VelocityTracker? = null
-    private var emojiPointer = MotionEvent.INVALID_POINTER_ID
-    private var emojiDownY = 0f
-    private var emojiDownX = 0f
-    private var emojiLastY = 0f
-    private var emojiDragging = false
     private var emojiTap: Key? = null
     private var clipboardSnapshot = ClipboardSnapshot()
     private val clips get() = clipboardSnapshot.items
@@ -166,12 +139,6 @@ internal class KeyboardView(
     private var clipRowHeight = 1f
     private var clipFixedTargets = 0
     private var clipCells = emptyList<Target>()
-    private var clipVelocity: VelocityTracker? = null
-    private var clipPointer = MotionEvent.INVALID_POINTER_ID
-    private var clipDownX = 0f
-    private var clipDownY = 0f
-    private var clipLastY = 0f
-    private var clipDragging = false
     private var clipTap: ClipboardContent? = null
     private var clipboardAvailable = false
     private var pressed = -1
@@ -190,7 +157,6 @@ internal class KeyboardView(
     private var downX = 0f
     private var downY = 0f
     private var pointer = MotionEvent.INVALID_POINTER_ID
-    private var consumedPress = false
 
     private val clipboardPress = ClipboardPress<ClipboardContent>(
         select = { item ->
@@ -210,10 +176,10 @@ internal class KeyboardView(
             if (target.clip != null) {
                 clipboardPress.hold()
             } else if (alternate != null) {
-                if (typingTarget != null) typingLongPressConsumed = true else consumedPress = true
+                typingLongPressConsumed = true
                 onKey(Key(alternate))
             } else if (key.action == KeyAction.DELETE) {
-                if (typingTarget != null) typingLongPressConsumed = true else consumedPress = true
+                typingLongPressConsumed = true
                 onKey(key)
                 if (typingTouches.heldTarget(typingLongPressPointer) != null || pressed >= 0) {
                     postDelayed(this, deleteInterval(repeats++))
@@ -351,7 +317,7 @@ internal class KeyboardView(
                     action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD ||
                         action == AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD)) {
                 clipScroller.forceFinished(true)
-                finishClipTouch()
+                clipTouch.finish()
                 val delta = if (action == AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD) clipGrid.height() else -clipGrid.height()
                 scrollClipsTo(clipScroll + delta)
                 return true
@@ -726,67 +692,6 @@ internal class KeyboardView(
         }
     }
 
-    private fun drawCategoryIcon(canvas: Canvas, bounds: RectF, category: Int, color: Int) {
-        val save = canvas.save()
-        canvas.translate(bounds.centerX(), bounds.centerY())
-        val scale = minOf(dp(1f), bounds.width() / 24f, bounds.height() / 24f)
-        canvas.scale(scale, scale)
-        glyphPaint.color = color
-        glyphPaint.style = Paint.Style.STROKE
-        glyphPaint.strokeWidth = 1.6f
-        glyph.reset()
-        when (category) {
-            -1 -> {
-                canvas.drawCircle(0f, 0f, 8f, glyphPaint)
-                glyph.moveTo(0f, -4.5f)
-                glyph.lineTo(0f, 0f)
-                glyph.lineTo(3f, 2f)
-            }
-            0 -> {
-                canvas.drawCircle(0f, 0f, 8f, glyphPaint)
-                canvas.drawPoint(-3f, -2f, glyphPaint)
-                canvas.drawPoint(3f, -2f, glyphPaint)
-                canvas.drawArc(-4f, -3f, 4f, 4f, 25f, 130f, false, glyphPaint)
-            }
-            1 -> {
-                glyph.moveTo(0f, 7f)
-                glyph.cubicTo(-16f, -3f, -5f, -12f, 0f, -5f)
-                glyph.cubicTo(5f, -12f, 16f, -3f, 0f, 7f)
-                glyph.close()
-            }
-            2 -> {
-                glyph.moveTo(-5f, 5f)
-                glyph.quadTo(-10f, -6f, 7f, -8f)
-                glyph.quadTo(9f, 8f, -5f, 5f)
-                glyph.moveTo(-8f, 8f)
-                glyph.lineTo(3f, -3f)
-            }
-            3 -> {
-                canvas.drawLine(-4f, -8f, -4f, 8f, glyphPaint)
-                glyph.moveTo(-7f, -8f)
-                glyph.lineTo(-7f, -3f)
-                glyph.quadTo(-4f, 2f, -1f, -3f)
-                glyph.lineTo(-1f, -8f)
-                canvas.drawOval(2f, -8f, 8f, 1f, glyphPaint)
-                canvas.drawLine(5f, 1f, 5f, 8f, glyphPaint)
-            }
-            else -> {
-                glyph.moveTo(-8f, -1f)
-                glyph.lineTo(0f, -8f)
-                glyph.lineTo(8f, -1f)
-                glyph.lineTo(7f, 7f)
-                glyph.lineTo(2f, 7f)
-                glyph.lineTo(2f, 2f)
-                glyph.lineTo(-2f, 2f)
-                glyph.lineTo(-2f, 7f)
-                glyph.lineTo(-7f, 7f)
-                glyph.close()
-            }
-        }
-        canvas.drawPath(glyph, glyphPaint)
-        canvas.restoreToCount(save)
-    }
-
     private fun drawEmojiPanel(canvas: Canvas, colors: Colors) {
         val category = currentEmojiCategory()
         for (index in 0 until tabCount) {
@@ -798,7 +703,7 @@ internal class KeyboardView(
                 paint.color = colors.active
                 canvas.drawRoundRect(scratch, dp(10f), dp(10f), paint)
             }
-            drawCategoryIcon(canvas, target.bounds, target.key.value.toInt(),
+            icons.drawCategoryIcon(canvas, target.bounds, target.key.value.toInt(),
                 if (selected) colors.accent else colors.secondaryText)
         }
         paint.color = colors.utility
@@ -807,7 +712,7 @@ internal class KeyboardView(
         canvas.clipRect(emojiGrid)
         targets.forEach { target ->
             val bounds = target.emojiDrawBounds ?: return@forEach
-            if (emojiTap == target.key && !emojiDragging) {
+            if (emojiTap == target.key) {
                 scratch.set(bounds)
                 scratch.inset(dp(4f), dp(4f))
                 paint.color = colors.active
@@ -825,82 +730,20 @@ internal class KeyboardView(
         canvas.restoreToCount(saved)
     }
 
-    private fun finishEmojiTouch() {
-        emojiVelocity?.recycle()
-        emojiVelocity = null
-        emojiPointer = MotionEvent.INVALID_POINTER_ID
-        emojiTap = null
-        emojiDragging = false
-        invalidate()
-    }
-
-    private fun handleEmojiTouch(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (activePanel != KeyboardPanel.EMOJI) return false
-            val wasFlinging = !emojiScroller.isFinished
-            emojiScroller.forceFinished(true)
-            if (!emojiGrid.contains(event.x, event.y)) return false
-            finishEmojiTouch()
-            emojiPointer = event.getPointerId(0)
-            emojiDownX = event.x
-            emojiDownY = event.y
-            emojiLastY = event.y
-            emojiDragging = wasFlinging
-            emojiTap = if (wasFlinging) null else targets.firstOrNull {
-                it.emojiDrawBounds != null && it.bounds.contains(event.x, event.y)
-            }?.key
-            emojiVelocity = VelocityTracker.obtain().also { it.addMovement(event) }
-            invalidate()
-            return true
-        }
-        if (emojiPointer == MotionEvent.INVALID_POINTER_ID) return false
-        emojiVelocity?.addMovement(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                val index = event.findPointerIndex(emojiPointer)
-                if (index < 0) { finishEmojiTouch(); return true }
-                val y = event.getY(index)
-                val x = event.getX(index)
-                if (!emojiDragging && (kotlin.math.abs(y - emojiDownY) > touchSlop ||
-                        kotlin.math.abs(x - emojiDownX) > touchSlop)) {
-                    emojiDragging = true
-                    emojiTap = null
-                }
-                if (emojiDragging) scrollEmojiTo(emojiScroll + emojiLastY - y)
-                emojiLastY = y
-                invalidate()
+    private val emojiTouch = PanelTouch(
+        this, emojiGrid, emojiScroller, { emojiScroll }, { emojiMaxScroll }, ::scrollEmojiTo,
+        press = { x, y ->
+            emojiTap = targets.firstOrNull { it.emojiDrawBounds != null && it.bounds.contains(x, y) }?.key
+        },
+        release = { x, y, _ ->
+            val key = emojiTap
+            if (key != null && targets.any { it.emojiDrawBounds != null && it.key == key && it.bounds.contains(x, y) }) {
+                haptic()
+                commitEmoji(key)
             }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                emojiTap = null
-                emojiDragging = true
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val index = event.actionIndex
-                if (event.getPointerId(index) != emojiPointer) return true
-                val key = emojiTap
-                val matches = targets.any { it.emojiDrawBounds != null && it.key == key &&
-                    it.bounds.contains(event.getX(index), event.getY(index)) }
-                if (!event.isCanceledPointerUp()) {
-                    if (!emojiDragging && key != null && matches) {
-                        haptic()
-                        commitEmoji(key)
-                    } else if (emojiDragging && emojiMaxScroll > 0f) {
-                        val config = ViewConfiguration.get(context)
-                        emojiVelocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
-                        val velocity = -(emojiVelocity?.getYVelocity(emojiPointer) ?: 0f)
-                        if (kotlin.math.abs(velocity) >= config.scaledMinimumFlingVelocity) {
-                            emojiScroller.fling(0, emojiScroll.roundToInt(), 0, velocity.roundToInt(),
-                                0, 0, 0, emojiMaxScroll.roundToInt())
-                            postInvalidateOnAnimation()
-                        }
-                    }
-                }
-                finishEmojiTouch()
-            }
-            MotionEvent.ACTION_CANCEL -> finishEmojiTouch()
-        }
-        return true
-    }
+        },
+        cancelPress = { emojiTap = null }
+    )
 
     private fun addRows(visibleRows: List<KeyRow>, top: Float, heightUnit: Float) {
         var y = top
@@ -1032,97 +875,30 @@ internal class KeyboardView(
         invalidate()
     }
 
-    private fun finishClipTouch() {
-        clipVelocity?.recycle()
-        clipVelocity = null
-        clipPointer = MotionEvent.INVALID_POINTER_ID
-        clipTap = null
-        clipDragging = false
-        clipboardPress.cancel()
-        removeCallbacks(longPress)
-        pressed = -1
-        invalidate()
-    }
-
-    private fun handleClipTouch(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (activePanel != KeyboardPanel.CLIPBOARD || confirmingClipDeletion) return false
-            val wasFlinging = !clipScroller.isFinished
-            clipScroller.forceFinished(true)
-            if (!clipGrid.contains(event.x, event.y)) return false
-            finishClipTouch()
-            clipPointer = event.getPointerId(0)
-            clipDownX = event.x
-            clipDownY = event.y
-            clipLastY = event.y
-            clipDragging = wasFlinging
-            pressed = if (wasFlinging) -1 else targets.indexOfFirst {
-                it.clip != null && it.bounds.contains(event.x, event.y)
-            }
+    private val clipTouch = PanelTouch(
+        this, clipGrid, clipScroller, { clipScroll }, { clipMaxScroll }, ::scrollClipsTo,
+        press = { x, y ->
+            pressed = targets.indexOfFirst { it.clip != null && it.bounds.contains(x, y) }
             clipTap = targets.getOrNull(pressed)?.clip
             clipTap?.let {
                 haptic()
                 clipboardPress.start(it)
                 postDelayed(longPress, ClipboardPress.HOLD_MS)
             }
-            clipVelocity = VelocityTracker.obtain().also { it.addMovement(event) }
-            invalidate()
-            return true
+        },
+        release = { x, y, duration ->
+            val item = clipTap
+            if (item != null && targets.any { it.clip == item && it.bounds.contains(x, y) }) {
+                clipboardPress.release(duration)
+            }
+        },
+        cancelPress = {
+            clipTap = null
+            clipboardPress.cancel()
+            removeCallbacks(longPress)
+            pressed = -1
         }
-        if (clipPointer == MotionEvent.INVALID_POINTER_ID) return false
-        clipVelocity?.addMovement(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                val index = event.findPointerIndex(clipPointer)
-                if (index < 0) { finishClipTouch(); return true }
-                val y = event.getY(index)
-                val x = event.getX(index)
-                if (!clipDragging && (kotlin.math.abs(y - clipDownY) > touchSlop ||
-                        kotlin.math.abs(x - clipDownX) > touchSlop)) {
-                    clipDragging = true
-                    clipTap = null
-                    clipboardPress.cancel()
-                    removeCallbacks(longPress)
-                    pressed = -1
-                }
-                if (clipDragging) scrollClipsTo(clipScroll + clipLastY - y)
-                clipLastY = y
-                invalidate()
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                clipDragging = true
-                clipTap = null
-                clipboardPress.cancel()
-                removeCallbacks(longPress)
-                pressed = -1
-                invalidate()
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val index = event.actionIndex
-                if (event.getPointerId(index) != clipPointer) return true
-                val item = clipTap
-                val matches = targets.any { it.clip == item && item != null &&
-                    it.bounds.contains(event.getX(index), event.getY(index)) }
-                if (!event.isCanceledPointerUp()) {
-                    if (!clipDragging && matches) {
-                        clipboardPress.release(event.eventTime - event.downTime)
-                    } else if (clipDragging && clipMaxScroll > 0f) {
-                        val config = ViewConfiguration.get(context)
-                        clipVelocity?.computeCurrentVelocity(1000, config.scaledMaximumFlingVelocity.toFloat())
-                        val velocity = -(clipVelocity?.getYVelocity(clipPointer) ?: 0f)
-                        if (kotlin.math.abs(velocity) >= config.scaledMinimumFlingVelocity) {
-                            clipScroller.fling(0, clipScroll.roundToInt(), 0, velocity.roundToInt(),
-                                0, 0, 0, clipMaxScroll.roundToInt())
-                            postInvalidateOnAnimation()
-                        }
-                    }
-                }
-                finishClipTouch()
-            }
-            MotionEvent.ACTION_CANCEL -> finishClipTouch()
-        }
-        return true
-    }
+    )
 
     override fun onDraw(canvas: Canvas) {
         // Several MOVE samples can arrive before a frame. Lay out only the last sample.
@@ -1169,12 +945,12 @@ internal class KeyboardView(
         drawEdgeGrip(canvas, panel.left + dp(6f))
         drawEdgeGrip(canvas, panel.right - dp(6f))
         if (activePanel != KeyboardPanel.CLIPBOARD && !showingSuggestions) {
-            drawToolbarButton(canvas, reset, ToolbarIcon.RESET, colors, pressed = toolPressed == RESET_ID)
-            drawToolbarButton(canvas, settings, ToolbarIcon.SETTINGS, colors, pressed = toolPressed == SETTINGS_ID)
-            drawToolbarButton(canvas, emoji, ToolbarIcon.EMOJI, colors,
+            icons.drawToolbarButton(canvas, reset, ToolbarIcon.RESET, colors, pressed = toolPressed == RESET_ID)
+            icons.drawToolbarButton(canvas, settings, ToolbarIcon.SETTINGS, colors, pressed = toolPressed == SETTINGS_ID)
+            icons.drawToolbarButton(canvas, emoji, ToolbarIcon.EMOJI, colors,
                 active = activePanel == KeyboardPanel.EMOJI, pressed = toolPressed == EMOJI_ID)
             if (clipboardAvailable) {
-                drawToolbarButton(canvas, clipboard, ToolbarIcon.CLIPBOARD, colors, pressed = toolPressed == CLIPBOARD_ID)
+                icons.drawToolbarButton(canvas, clipboard, ToolbarIcon.CLIPBOARD, colors, pressed = toolPressed == CLIPBOARD_ID)
             }
         }
         if (!quickPaste.isEmpty) drawQuickClip(canvas, colors)
@@ -1289,7 +1065,7 @@ internal class KeyboardView(
             val textSize = minOf(size * preferences.fontScale, target.bounds.height() * .6f)
             if (action == KeyAction.SHIFT || action == KeyAction.DELETE ||
                 (action == KeyAction.ENTER && target.key.label == "↵")) {
-                drawKeyIcon(canvas, action, target.bounds, if (activeShift) accent else text)
+                icons.drawKeyIcon(canvas, action, target.bounds, if (activeShift) accent else text, shift, preferences.fontScale)
             } else {
                 label(canvas, target.key.label, target.bounds, text, textSize)
             }
@@ -1302,58 +1078,6 @@ internal class KeyboardView(
             if (save >= 0) canvas.restoreToCount(save)
         }
         if (releasedKeys.isNotEmpty()) postInvalidateOnAnimation()
-    }
-
-    private fun drawKeyIcon(canvas: Canvas, action: KeyAction, bounds: RectF, color: Int) {
-        val side = minOf(dp(26f) * preferences.fontScale, bounds.width() * .78f, bounds.height() * .72f)
-        val checkpoint = canvas.save()
-        canvas.translate(bounds.centerX(), bounds.centerY())
-        canvas.scale(side / 24f, side / 24f)
-        glyphPaint.color = color
-        glyphPaint.style = Paint.Style.STROKE
-        glyph.rewind()
-        when (action) {
-            KeyAction.SHIFT -> {
-                if (shift != ShiftState.OFF) glyphPaint.style = Paint.Style.FILL
-                if (shift == ShiftState.LOCKED) {
-                    canvas.drawLine(-5f, 9f, 5f, 9f, glyphPaint)
-                    canvas.translate(0f, -2f)
-                }
-                glyph.moveTo(0f, -8f)
-                glyph.lineTo(9f, 1f)
-                glyph.lineTo(4.5f, 1f)
-                glyph.lineTo(4.5f, 7f)
-                glyph.lineTo(-4.5f, 7f)
-                glyph.lineTo(-4.5f, 1f)
-                glyph.lineTo(-9f, 1f)
-                glyph.close()
-            }
-            KeyAction.DELETE -> {
-                glyph.moveTo(-10f, 0f)
-                glyph.lineTo(-4.5f, -7f)
-                glyph.lineTo(8f, -7f)
-                glyph.quadTo(10f, -7f, 10f, -5f)
-                glyph.lineTo(10f, 5f)
-                glyph.quadTo(10f, 7f, 8f, 7f)
-                glyph.lineTo(-4.5f, 7f)
-                glyph.close()
-                glyph.moveTo(-1f, -3f)
-                glyph.lineTo(5f, 3f)
-                glyph.moveTo(5f, -3f)
-                glyph.lineTo(-1f, 3f)
-            }
-            KeyAction.ENTER -> {
-                glyph.moveTo(8f, -6f)
-                glyph.lineTo(8f, 2f)
-                glyph.lineTo(-8f, 2f)
-                glyph.moveTo(-3f, -3f)
-                glyph.lineTo(-8f, 2f)
-                glyph.lineTo(-3f, 7f)
-            }
-            else -> Unit
-        }
-        canvas.drawPath(glyph, glyphPaint)
-        canvas.restoreToCount(checkpoint)
     }
 
     private fun clipActionDisabled(action: KeyAction): Boolean =
@@ -1572,62 +1296,6 @@ internal class KeyboardView(
         canvas.drawLine(x + d, y - d, x - d, y + d, ink)
     }
 
-    private fun drawToolbarButton(
-        canvas: Canvas,
-        bounds: RectF,
-        icon: ToolbarIcon,
-        colors: Colors,
-        active: Boolean = false,
-        pressed: Boolean = false
-    ) {
-        if (bounds.isEmpty) return
-        val save = canvas.save()
-        canvas.translate(bounds.centerX(), bounds.centerY())
-        val unit = minOf(dp(1f), bounds.width() / 26f, bounds.height() / 26f)
-        canvas.scale(unit, unit)
-        paint.color = if (active || pressed) colors.active else ColorUtils.blendARGB(colors.panel, colors.utility, .42f)
-        canvas.drawCircle(0f, 0f, 12f, paint)
-        paint.color = if (active || pressed) colors.accent else colors.text
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.5f
-        val previousCap = paint.strokeCap
-        paint.strokeCap = Paint.Cap.ROUND
-        when (icon) {
-            ToolbarIcon.EMOJI -> {
-                canvas.drawCircle(0f, 0f, 7.5f, paint)
-                canvas.drawArc(-3.5f, -2.5f, 3.5f, 4f, 20f, 140f, false, paint)
-                canvas.drawPoint(-2.5f, -2f, paint)
-                canvas.drawPoint(2.5f, -2f, paint)
-            }
-            ToolbarIcon.CLIPBOARD -> {
-                canvas.drawRoundRect(-6f, -6f, 6f, 7.5f, 1.8f, 1.8f, paint)
-                paint.style = Paint.Style.FILL
-                val ink = paint.color
-                paint.color = if (pressed) colors.active else colors.utility
-                canvas.drawRect(-3f, -8f, 3f, -4f, paint)
-                paint.color = ink
-                paint.style = Paint.Style.STROKE
-                canvas.drawRoundRect(-3f, -8f, 3f, -4f, 1f, 1f, paint)
-            }
-            ToolbarIcon.RESET -> {
-                canvas.drawArc(-6.5f, -6.5f, 6.5f, 6.5f, 215f, 295f, false, paint)
-                canvas.drawLine(-5.3f, -3.7f, -5.3f, -7.4f, paint)
-                canvas.drawLine(-5.3f, -3.7f, -1.6f, -3.7f, paint)
-            }
-            ToolbarIcon.SETTINGS -> {
-                canvas.drawCircle(0f, 0f, 2.2f, paint)
-                canvas.drawCircle(0f, 0f, 5.6f, paint)
-                repeat(8) {
-                    canvas.drawLine(0f, -7.4f, 0f, -5.6f, paint)
-                    canvas.rotate(45f)
-                }
-            }
-        }
-        paint.strokeCap = previousCap
-        paint.style = Paint.Style.FILL
-        canvas.restoreToCount(save)
-    }
-
     private fun drawEdgeGrip(canvas: Canvas, x: Float) {
         canvas.drawCircle(x, (panel.top + toolbar.top) / 2f, dp(1.5f), paint)
         canvas.drawRoundRect(x - dp(1f), panel.exactCenterY() - dp(12f), x + dp(1f),
@@ -1649,8 +1317,8 @@ internal class KeyboardView(
         accessibility.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (handleEmojiTouch(event)) return true
-        if (handleClipTouch(event)) return true
+        if (emojiTouch.handle(event, activePanel == KeyboardPanel.EMOJI)) return true
+        if (clipTouch.handle(event, activePanel == KeyboardPanel.CLIPBOARD && !confirmingClipDeletion)) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!panel.contains(event.x.toInt(), event.y.toInt())) return false
@@ -1682,20 +1350,7 @@ internal class KeyboardView(
                     else -> null
                 }
                 dragStart = placement
-                consumedPress = false
-                if (pressed >= 0) {
-                    haptic()
-                    val target = targets[pressed]
-                    val key = target.key
-                    if (target.clip != null) {
-                        clipboardPress.start(target.clip)
-                        postDelayed(longPress, ClipboardPress.HOLD_MS)
-                    } else if (preferences.repeatDelete && key.action == KeyAction.DELETE) {
-                        postDelayed(longPress, 380)
-                    } else if (key.alternate != null) {
-                        postDelayed(longPress, 450)
-                    }
-                }
+                if (pressed >= 0) haptic()
                 invalidate()
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1785,15 +1440,12 @@ internal class KeyboardView(
                         QUICK_PASTE_ID -> if (pressedQuickClip == quickClip) pasteQuickClip()
                         QUICK_CLOSE_ID -> if (pressedQuickClip == quickClip) dismissQuickClip()
                     }
-                } else if (target?.clip != null) {
-                    clipboardPress.release(event.eventTime - event.downTime)
                 } else if (target != null) {
-                    val wasLongPress = consumedPress
                     stopInput()
                     if (activePanel != KeyboardPanel.CLIPBOARD &&
                         target.key.action != KeyAction.SUGGESTION && target.key.action != KeyAction.SUGGESTION_TOOLS
                     ) showKeyRelease(target)
-                    if (!wasLongPress) activate(target)
+                    activate(target)
                     return true
                 }
                 stopInput()
@@ -1893,9 +1545,6 @@ internal class KeyboardView(
         typingLongPressPointer = MotionEvent.INVALID_POINTER_ID
         typingLongPressConsumed = false
     }
-
-    private fun MotionEvent.isCanceledPointerUp(): Boolean =
-        Build.VERSION.SDK_INT >= 33 && flags and MotionEvent.FLAG_CANCELED != 0
 
     private fun toolbarActionAt(x: Float, y: Float) = when {
         quickClose.contains(x, y) -> QUICK_CLOSE_ID
@@ -2033,9 +1682,9 @@ internal class KeyboardView(
 
     fun stopInput() {
         emojiScroller.forceFinished(true)
-        finishEmojiTouch()
+        emojiTouch.finish()
         clipScroller.forceFinished(true)
-        finishClipTouch()
+        clipTouch.finish()
         val start = dragStart
         val restore = grip != null && start != null && placement != start
         if (restore) placement = start

@@ -197,4 +197,72 @@ class InputSessionTest {
         session.text(editor, "secret")
         assertEquals("", session.typedWord)
     }
+
+    @Test fun lateCallbacksDoNotDiscardRapidEnglishTyping() {
+        session.selection(editor, 0, 0, -1)
+        session.learningEnabled = true
+        session.text(editor, "j")
+        session.text(editor, "e")
+        session.selection(editor, 1, 1, -1)
+        session.selection(editor, 2, 2, -1)
+        for (letter in "lly") session.text(editor, letter.toString())
+        session.selection(editor, 5, 5, -1)
+        assertEquals("jelly", session.typedWord)
+        session.selection(editor, 2, 2, -1)
+        assertEquals("", session.typedWord)
+    }
+
+    @Test fun intermediateCursorDoesNotFinishNewHangulComposition() {
+        session.selection(editor, 4, 4, -1)
+        session.learningEnabled = true
+        for (letter in "ㄱㅏㄴㅏ") session.jamo(editor, letter)
+        session.selection(editor, 5, 5, -1)
+        session.selection(editor, 6, 6, 6)
+        session.jamo(editor, 'ㄴ')
+        assertEquals("가난", session.typedWord)
+    }
+
+    @Test fun selectingTextInvalidatesQueuedEdits() {
+        session.selection(editor, 0, 0, -1)
+        session.learningEnabled = true
+        session.text(editor, "a")
+        session.text(editor, "b")
+        session.selection(editor, 0, 1, -1)
+        assertEquals("", session.typedWord)
+        assertEquals(true, session.hasSelection)
+    }
+
+    @Test fun movingBackToAnUnreportedOffsetClearsLearning() {
+        session.selection(editor, 0, 0, -1)
+        session.learningEnabled = true
+        session.text(editor, "j")
+        session.text(editor, "e")
+        session.selection(editor, 1, 1, -1, previousEnd = 2)
+        assertEquals("", session.typedWord)
+    }
+
+    @Test fun newEditorDoesNotInheritUnacknowledgedPositions() {
+        session.selection(editor, 0, 0, -1)
+        session.learningEnabled = true
+        session.text(editor, "a")
+        session.text(editor, "b")
+        session.start(null)
+        session.selection(editor, 1, 1, -1)
+        session.text(editor, "ok")
+        session.selection(editor, 3, 3, -1)
+        assertEquals("ok", session.typedWord)
+    }
+
+    @Test fun delayedCheonjiinCallbacksKeepRepeatedJamoUntilSpace() {
+        session.selection(editor, 0, 0, -1)
+        session.learningEnabled = true
+        repeat(3) {
+            session.consonant(editor, "ㄱㅋㄲ", 650)
+            session.consonant(editor, "ㄱㅋㄲ", 650)
+            assertEquals(false, session.space(editor, true))
+        }
+        session.selection(editor, 1, 1, -1, previousEnd = 0)
+        session.selection(editor, 3, 3, -1, previousEnd = 1)
+        assertEquals("ㅋㅋㅋ", session.typedWord)
+    }
 }

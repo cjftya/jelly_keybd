@@ -5,19 +5,14 @@ import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -48,6 +43,7 @@ internal class ClipboardHistory(
     private val sharedUntil = mutableMapOf<File, Long>()
     private val store = context.getSharedPreferences("clipboard_history", Context.MODE_PRIVATE)
     private val imageDirectory = File(context.filesDir, "clipboard")
+    private val images = ClipboardImages(context, imageDirectory)
     private var restoring = true
     private var captureAfterRestore = false
     private var savedTextTimestamp = 0L
@@ -149,7 +145,7 @@ internal class ClipboardHistory(
         captureJob = scope.launch {
             var failed = false
             for (uri in uris.asReversed()) {
-                val image = captureImage(uri, advertisedMime)
+                val image = images.captureImage(uri, advertisedMime)
                 if (image == null) {
                     failed = true
                 } else {
@@ -184,7 +180,7 @@ internal class ClipboardHistory(
         capture(retryImages = true)
         captureJob?.join()
         if (!canImport()) return
-        val image = captureImage(candidate.uri, candidate.mime) ?: return
+        val image = images.captureImage(candidate.uri, candidate.mime) ?: return
         var retained = false
         try {
             // The exact same OS screenshot can arrive through both clipboard and MediaStore.
@@ -312,7 +308,7 @@ internal class ClipboardHistory(
                 val mime = record.optString("mime")
                 if (!name.startsWith("clip-") || '/' in name || !mime.startsWith("image/")) return@mapNotNull null
                 val file = File(imageDirectory, name)
-                val thumbnail = decodeThumbnail(file) ?: return@mapNotNull null
+                val thumbnail = images.decodeThumbnail(file) ?: return@mapNotNull null
                 ClipboardContent.Image(file, mime, thumbnail)
             }
             item to record.optBoolean("pinned")
@@ -336,98 +332,8 @@ internal class ClipboardHistory(
         }
     }
 
-    private suspend fun captureImage(uri: Uri, advertisedMime: String?): ClipboardContent.Image? {
-        var pendingFile: File? = null
-        var delivered = false
-        try {
-            val image = withContext(Dispatchers.IO) {
-                val resolver = context.contentResolver
-                val providerMime = resolver.getType(uri)
-                val imageMime = providerMime?.takeIf { it.startsWith("image/") } ?: advertisedMime
-                val streamMime = resolver.getStreamTypes(uri, "image/*")?.firstOrNull()
-                val canSniff = providerMime == null || providerMime == "application/octet-stream" ||
-                    providerMime == ClipDescription.MIMETYPE_TEXT_URILIST
-                if (imageMime == null && streamMime == null && !canSniff) return@withContext null
-                imageDirectory.mkdirs()
-                val copy = File.createTempFile("clip-", ".tmp", imageDirectory)
-                pendingFile = copy
-                val input = openImage(uri, streamMime ?: imageMime) ?: return@withContext null
-                input.use {
-                    copy.outputStream().use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        var total = 0
-                        while (true) {
-                            ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            total += count
-                            if (total > MAX_IMAGE_BYTES) return@withContext null
-                            output.write(buffer, 0, count)
-                        }
-                    }
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(copy.absolutePath, bounds)
-                val mime = bounds.outMimeType ?: imageMime ?: streamMime ?: return@withContext null
-                val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: return@withContext null
-                val thumbnail = decodeThumbnail(copy, bounds) ?: return@withContext null
-                val imageFile = File(imageDirectory, "${copy.nameWithoutExtension}.$extension")
-                if (!copy.renameTo(imageFile)) return@withContext null
-                pendingFile = imageFile
-                ClipboardContent.Image(imageFile, mime, thumbnail)
-            }
-            delivered = image != null
-            return image
-        } catch (_: IOException) {
-            return null
-        } catch (_: SecurityException) {
-            return null
-        } catch (_: IllegalArgumentException) {
-            return null
-        } finally {
-            if (!delivered) pendingFile?.delete()
-        }
-    }
-
-    private fun decodeThumbnail(file: File, knownBounds: BitmapFactory.Options? = null): Bitmap? {
-        if (!file.isFile) return null
-        val bounds = knownBounds ?: BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-            BitmapFactory.decodeFile(file.absolutePath, this)
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val side = maxOf(bounds.outWidth, bounds.outHeight)
-        val sample = Integer.highestOneBit((side / 320).coerceAtLeast(1))
-        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
-    }
-
-    private fun openImage(uri: Uri, mime: String?): InputStream? {
-        val resolver = context.contentResolver
-        if (mime != null) {
-            try {
-                val asset = resolver.openTypedAssetFileDescriptor(uri, mime, null)
-                if (asset != null) {
-                    try {
-                        return asset.createInputStream()
-                    } catch (error: IOException) {
-                        asset.close()
-                        throw error
-                    }
-                }
-            } catch (_: IOException) {
-                // Some providers offer the original content only through openInputStream.
-            } catch (_: IllegalArgumentException) {
-                // The provider can reject typed reads for individual URIs.
-            } catch (_: SecurityException) {
-                // A provider can grant access to the original stream without typed reads.
-            }
-        }
-        return resolver.openInputStream(uri)
-    }
-
     private companion object {
         const val MAX_ITEMS = 20
-        const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
         const val SHARE_GRACE_MS = 5 * 60 * 1000L
     }
 }

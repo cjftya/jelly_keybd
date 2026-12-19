@@ -44,7 +44,8 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
 
     private var selectionStart = -1
     private var selectionEnd = -1
-    private var pendingCursor = -1
+    private val cursorEdits = PendingCursorEdits()
+    private val pendingCursor get() = cursorEdits.latest
 
     // Track only characters inserted by this IME, never pre-existing editor text.
     private var typed = ""
@@ -69,35 +70,42 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         punctuationComposition = null
         selectionStart = info?.initialSelStart ?: -1
         selectionEnd = info?.initialSelEnd ?: -1
-        pendingCursor = -1
+        cursorEdits.clear()
     }
 
-    fun selection(connection: InputConnection?, start: Int, end: Int, composingEnd: Int) {
-        if (start != end || (end != selectionEnd && end != pendingCursor && end != composingEnd)) {
+    fun selection(
+        connection: InputConnection?, start: Int, end: Int, composingEnd: Int,
+        previousEnd: Int = -1
+    ) {
+        val expected = end == pendingCursor && end >= 0
+        // A move away from an already observed final position is not a delayed edit.
+        val movedFromLatest = previousEnd >= 0 && previousEnd == pendingCursor && end != previousEnd
+        if (!movedFromLatest && start == end && cursorEdits.consumeIntermediate(end)) return
+        if (movedFromLatest || start != end || (end != selectionEnd && !expected && end != composingEnd)) {
+            cursorEdits.clear()
             resetLearningToken()
         }
-        if (hasComposition && (start != end || (end != composingEnd && end != pendingCursor))) {
+        if (hasComposition && (movedFromLatest || start != end || (end != composingEnd && !expected))) {
             finish(connection)
         }
         selectionStart = start
         selectionEnd = end
-        if (end == pendingCursor) pendingCursor = -1
     }
 
     fun consonant(connection: InputConnection, group: String, interval: Long) {
-        if (punctuationComposition != null) finish(connection)
+        if (punctuationComposition != null) finishComposition(connection)
         val previous = engine.composing.length
         apply(connection, engine.consonant(group, uptimeMillis(), interval), previous)
     }
 
     fun vowel(connection: InputConnection, stroke: Char) {
-        if (punctuationComposition != null) finish(connection)
+        if (punctuationComposition != null) finishComposition(connection)
         val previous = engine.composing.length
         apply(connection, engine.vowel(stroke), previous)
     }
 
     fun jamo(connection: InputConnection, jamo: Char) {
-        if (punctuationComposition != null) finish(connection)
+        if (punctuationComposition != null) finishComposition(connection)
         val previous = qwertyEngine.composing.length
         apply(connection, qwertyEngine.input(jamo), previous)
     }
@@ -118,11 +126,12 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
             }
             else -> {
                 val cursor = if (pendingCursor >= 0) pendingCursor else selectionEnd
-                pendingCursor = if (cursor > 0) cursor - 1 else -1
+                cursorEdits.expect(if (cursor > 0) cursor - 1 else -1)
                 if (deleteCharacter(connection)) {
                     if (typed.isNotEmpty()) typed = typed.dropLast(1)
                 } else {
                     resetLearningToken()
+                    cursorEdits.clear()
                     sendKey(connection, KeyEvent.KEYCODE_DEL)
                 }
             }
@@ -131,7 +140,7 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
 
     fun space(connection: InputConnection, finishCompositionFirst: Boolean): Boolean {
         if (punctuationComposition != null || (finishCompositionFirst && hasComposition)) {
-            finish(connection)
+            finishComposition(connection)
             return false
         }
         return text(connection, " ")
@@ -147,10 +156,10 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
         // finalization and the first punctuation mark as a separate selection change.
         connection.beginBatchEdit()
         try {
-            if (!continuing) finish(connection)
+            if (!continuing) finishComposition(connection)
             val symbol = symbols[index].toString()
             punctuationComposition = PunctuationComposition(symbols, index)
-            pendingCursor = if (cursor < 0) -1 else cursor + if (continuing) 0 else symbol.length
+            cursorEdits.expect(if (cursor < 0) -1 else cursor + if (continuing) 0 else symbol.length)
             val success = connection.setComposingText(symbol, 1)
             resetLearningToken()
             if (!success) finish(connection)
@@ -162,10 +171,13 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
 
     fun text(connection: InputConnection, value: String): Boolean {
         val cursor = if (pendingCursor >= 0) pendingCursor else minOf(selectionStart, selectionEnd)
-        finish(connection)
-        pendingCursor = if (cursor < 0) -1 else cursor + value.length
+        finishComposition(connection)
+        cursorEdits.expect(if (cursor < 0) -1 else cursor + value.length)
         val success = connection.commitText(value, 1)
-        if (success) rememberEdit(0, value) else resetLearningToken()
+        if (success) rememberEdit(0, value) else {
+            cursorEdits.clear()
+            resetLearningToken()
+        }
         return success
     }
 
@@ -213,16 +225,20 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     }
 
     fun finish(connection: InputConnection?) {
+        cursorEdits.clear()
+        finishComposition(connection)
+    }
+
+    private fun finishComposition(connection: InputConnection?) {
         if (hasComposition) connection?.finishComposingText()
         engine.reset()
         qwertyEngine.reset()
         punctuationComposition = null
-        pendingCursor = -1
     }
 
     private fun apply(connection: InputConnection, update: CompositionUpdate, previous: Int) {
         val current = if (pendingCursor >= 0) pendingCursor else minOf(selectionStart, selectionEnd)
-        pendingCursor = if (current < 0) -1 else current - previous + update.committed.length + update.composing.length
+        cursorEdits.expect(if (current < 0) -1 else current - previous + update.committed.length + update.composing.length)
         connection.beginBatchEdit()
         try {
             val committed = update.committed.isEmpty() || connection.commitText(update.committed, 1)
