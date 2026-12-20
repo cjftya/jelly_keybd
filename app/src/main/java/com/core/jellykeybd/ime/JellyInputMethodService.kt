@@ -51,7 +51,9 @@ class JellyInputMethodService : InputMethodService() {
     private lateinit var clipboard: ClipboardManager
     private lateinit var clipboardHistory: ClipboardHistory
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (info == null || clipboardAllowed(info)) clipboardHistory.capture()
+        if (shouldCaptureClipboardChange(inputViewActive, clipboardAllowed(info), clipboardPrivacyRestricted(info))) {
+            clipboardHistory.capture()
+        }
     }
     private var keyboard: KeyboardView? = null
     private var pendingQuickClip: ClipboardContent? = null
@@ -89,6 +91,7 @@ class JellyInputMethodService : InputMethodService() {
             }
         }
         clipboard.addPrimaryClipChangedListener(clipboardListener)
+        clipboardHistory.capture()
         repository = PreferencesRepository(this)
         scope.launch {
             repository.values.collect {
@@ -515,16 +518,19 @@ class JellyInputMethodService : InputMethodService() {
         keyboard?.setBoard(mode, shift.state, label, clipboardAllowed(current))
     }
 
-    private fun clipboardAllowed(editor: EditorInfo?): Boolean {
+    private fun clipboardAllowed(editor: EditorInfo?): Boolean =
+        editor != null && editor.inputType != InputType.TYPE_NULL && !clipboardPrivacyRestricted(editor)
+
+    private fun clipboardPrivacyRestricted(editor: EditorInfo?): Boolean {
         val input = editor?.inputType ?: return false
-        if (editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return false
+        if (editor.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING != 0) return true
         val variation = input and InputType.TYPE_MASK_VARIATION
         return when (input and InputType.TYPE_MASK_CLASS) {
-            InputType.TYPE_CLASS_TEXT -> variation != InputType.TYPE_TEXT_VARIATION_PASSWORD &&
-                variation != InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD &&
-                variation != InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
-            InputType.TYPE_CLASS_NUMBER -> variation != InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            else -> input != InputType.TYPE_NULL
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
         }
     }
 

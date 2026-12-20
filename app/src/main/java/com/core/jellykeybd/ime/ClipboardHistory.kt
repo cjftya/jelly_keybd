@@ -1,5 +1,6 @@
 package com.core.jellykeybd.ime
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.ContentResolver
@@ -45,10 +46,9 @@ internal class ClipboardHistory(
     private val imageDirectory = File(context.filesDir, "clipboard")
     private val images = ClipboardImages(context, imageDirectory)
     private var restoring = true
-    private var captureAfterRestore = false
-    private var savedTextTimestamp = 0L
+    private val pendingReads = PendingClipboardReads<ClipboardRead>(MAX_ITEMS)
+    private val textTracker = ClipboardTextTracker()
     private var savedImageTimestamp = 0L
-    private var lastText: Pair<List<String>, Long>? = null
     private var imageSource: Pair<List<Uri>, Long>? = null
     private val readUris = mutableSetOf<Uri>()
     private var captureJob: Job? = null
@@ -63,32 +63,48 @@ internal class ClipboardHistory(
                 clips.add(item)
                 if (isPinned) pinned.add(item)
             }
-            savedTextTimestamp = store.getLong("text_timestamp", 0L)
+            textTracker.restore(store.getLong("text_timestamp", 0L), store.getString("text_fingerprint", null))
             savedImageTimestamp = store.getLong("image_timestamp", 0L)
             restoring = false
             changeReadState(ClipboardReadState.READY)
-            if (captureAfterRestore) capture(retryImages = true)
+            val reads = pendingReads.drain()
+            reads.forEachIndexed { index, read ->
+                // Text is captured when the callback arrives. Image URI grants may
+                // already have expired for older clips, so only read the latest image.
+                processRead(read, retryImages = true, readImages = index == reads.lastIndex)
+            }
         }
     }
 
+    private data class ClipboardRead(val clip: ClipData?, val sensitive: Boolean)
+
     fun capture(retryImages: Boolean = false): ClipboardSnapshot {
-        if (restoring) {
-            captureAfterRestore = true
-            return snapshot
-        }
-        pruneSharedFiles()
         val clip = try {
             clipboard.primaryClip
         } catch (_: SecurityException) {
             null
         }
-        val description = clip?.description
-        if (clip == null || description?.extras
-                ?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
-        ) {
-            lastText = null
-            if (description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true) onNewClip(null)
-            resetImageSource()
+        val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+        // Never queue a sensitive payload, even transiently during restoration.
+        val read = ClipboardRead(clip.takeUnless { sensitive }, sensitive)
+        if (restoring) {
+            pendingReads.offer(read)
+            return snapshot
+        }
+        return processRead(read, retryImages)
+    }
+
+    private fun processRead(
+        read: ClipboardRead,
+        retryImages: Boolean,
+        readImages: Boolean = true
+    ): ClipboardSnapshot {
+        pruneSharedFiles()
+        val clip = read.clip
+        if (clip == null) {
+            textTracker.clearObservation()
+            if (read.sensitive) onNewClip(null)
+            if (readImages) resetImageSource()
             return snapshot
         }
 
@@ -96,18 +112,14 @@ internal class ClipboardHistory(
         val timestamp = if (Build.VERSION.SDK_INT >= 26) clip.description.timestamp else 0L
         // The payload can contain text even when the clip-wide MIME type describes a URI.
         val texts = entries.mapNotNull { it.text?.toString()?.takeUnless(String::isBlank) }.distinct()
-        val textIdentity = texts to timestamp
-        if (texts.isNotEmpty() && textIdentity != lastText &&
-            (timestamp == 0L || timestamp != savedTextTimestamp)
-        ) {
-            savedTextTimestamp = timestamp
+        if (textTracker.observe(texts, timestamp)) {
             texts.asReversed().forEach { add(ClipboardContent.Text(it)) }
             saveHistory()
             onChanged(snapshot)
             val newest = ClipboardContent.Text(texts.first())
             if (newest in clips) onNewClip(newest)
         }
-        lastText = textIdentity
+        if (!readImages) return snapshot
 
         val uris = entries.mapNotNull { item ->
             item.uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT &&
@@ -266,6 +278,7 @@ internal class ClipboardHistory(
 
     fun close() {
         captureJob?.cancel()
+        pendingReads.drain()
         pruneSharedFiles()
         clips.clear()
         pinned.clear()
@@ -289,7 +302,8 @@ internal class ClipboardHistory(
             records.put(record)
         }
         store.edit().putString("items", records.toString())
-            .putLong("text_timestamp", savedTextTimestamp)
+            .putLong("text_timestamp", textTracker.savedTimestamp)
+            .putString("text_fingerprint", textTracker.savedFingerprint)
             .putLong("image_timestamp", savedImageTimestamp).apply()
     }
 
