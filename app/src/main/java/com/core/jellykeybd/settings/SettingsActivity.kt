@@ -4,7 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.core.jellykeybd.ime.ScreenshotClips
-import com.core.jellykeybd.ime.SuggestionRepository
+import androidx.lifecycle.ViewModelProvider
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -48,6 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.core.jellykeybd.BuildConfig
 import com.core.jellykeybd.data.KeyboardPreferences
 import com.core.jellykeybd.data.KeyboardTheme
@@ -75,6 +79,7 @@ class SettingsActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val repository = PreferencesRepository(this)
+        val learningBackup = ViewModelProvider(this)[LearningBackupViewModel::class.java]
         setContent {
             val preferences by repository.values.collectAsState(KeyboardPreferences())
             val scope = rememberCoroutineScope()
@@ -84,7 +89,14 @@ class SettingsActivity : ComponentActivity() {
             var sample by remember { mutableStateOf("") }
             var license by remember { mutableStateOf<String?>(null) }
             var resetPersonal by remember { mutableStateOf(false) }
-            var resetMessage by remember { mutableStateOf<String?>(null) }
+            var restorePersonal by rememberSaveable { mutableStateOf(false) }
+            val backupState by learningBackup.state.collectAsState()
+            val createBackup = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/octet-stream")
+            ) { uri -> uri?.let(learningBackup::backup) }
+            val openBackup = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri -> uri?.let(learningBackup::restore) }
             var fontScale by remember(preferences.fontScale) { mutableFloatStateOf(preferences.fontScale) }
             var interval by remember(preferences.tapInterval) { mutableFloatStateOf(preferences.tapInterval.toFloat()) }
             val dark = preferences.theme == KeyboardTheme.DARK ||
@@ -130,8 +142,22 @@ class SettingsActivity : ComponentActivity() {
                             }
                             Text("확정한 단어와 선택한 추천어를 기기에만 저장해요. 민감한 입력란은 학습하지 않아요.",
                                 style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { resetPersonal = true }) { Text("개인화 사전 초기화") }
-                            resetMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            Text("학습 데이터 관리", style = MaterialTheme.typography.titleMedium)
+                            Text("백업 파일에는 학습한 단어가 포함되며 암호화되지 않아요. 안전한 곳에 보관해 주세요.",
+                                style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    enabled = backupState.progress == null,
+                                    onClick = { createBackup.launch("JellyKeyboard.jkbbackup") }
+                                ) { Text("백업") }
+                                OutlinedButton(
+                                    enabled = backupState.progress == null,
+                                    onClick = { restorePersonal = true }
+                                ) { Text("복원") }
+                            }
+                            TextButton(enabled = backupState.progress == null,
+                                onClick = { resetPersonal = true }) { Text("개인화 사전 초기화") }
+                            backupState.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                         SettingsGroup("클립보드") {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -200,16 +226,35 @@ class SettingsActivity : ComponentActivity() {
                         text = { Text("학습한 모든 단어를 삭제해요. 기본 사전과 클립보드는 유지돼요.") },
                         confirmButton = { TextButton(onClick = {
                             resetPersonal = false
-                            scope.launch {
-                                resetMessage = try {
-                                    withContext(Dispatchers.IO) {
-                                        SuggestionRepository.get(this@SettingsActivity).clearPersonal()
-                                    }
-                                    "개인화 사전을 초기화했어요."
-                                } catch (_: Exception) { "초기화하지 못했어요. 다시 시도해 주세요." }
-                            }
+                            learningBackup.reset()
                         }) { Text("초기화") } },
                         dismissButton = { TextButton(onClick = { resetPersonal = false }) { Text("취소") } })
+                }
+                if (restorePersonal) {
+                    AlertDialog(
+                        onDismissRequest = { restorePersonal = false },
+                        title = { Text("학습 데이터 복원") },
+                        text = { Text("기존 학습 데이터가 백업 파일의 데이터로 교체돼요. 기본 사전과 클립보드는 유지돼요.") },
+                        confirmButton = { TextButton(onClick = {
+                            restorePersonal = false
+                            openBackup.launch(arrayOf("*/*"))
+                        }) { Text("파일 선택") } },
+                        dismissButton = { TextButton(onClick = { restorePersonal = false }) { Text("취소") } }
+                    )
+                }
+                backupState.progress?.let { message ->
+                    Dialog(
+                        onDismissRequest = {},
+                        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+                    ) {
+                        Surface(shape = MaterialTheme.shapes.large) {
+                            Row(Modifier.padding(24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator()
+                                Text(message, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
                 }
                 license?.let { text ->
                     AlertDialog(

@@ -1,6 +1,9 @@
 package com.core.jellykeybd.ime
 
 import android.content.Context
+import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
@@ -11,6 +14,36 @@ import java.util.zip.GZIPInputStream
 internal class SuggestionRepository private constructor(private val context: Context) {
 
     private val personal = PersonalDictionary(context)
+    private val _personalRevision = MutableStateFlow(0L)
+    val personalRevision = _personalRevision.asStateFlow()
+
+    // The lock covers only SQLite access, not slow storage provider I/O.
+    fun backupPersonal(uri: Uri) = withTemporaryDatabase { file ->
+        synchronized(this) { personal.snapshot(file) }
+        file.inputStream().use { input ->
+            val output = checkNotNull(context.contentResolver.openOutputStream(uri, "wt"))
+            output.use { PersonalBackupArchive.write(input, it) }
+        }
+    }
+
+    fun restorePersonal(uri: Uri) = withTemporaryDatabase { file ->
+        val input = checkNotNull(context.contentResolver.openInputStream(uri))
+        input.use { archive ->
+            file.outputStream().use { PersonalBackupArchive.read(archive, it) }
+        }
+        synchronized(this) {
+            personal.restore(file)
+            _personalRevision.value++
+        }
+    }
+
+    private inline fun withTemporaryDatabase(action: (File) -> Unit) {
+        val file = File.createTempFile("personal-backup-", ".db", context.cacheDir)
+        try { action(file) }
+        finally {
+            SQLiteDatabase.deleteDatabase(file)
+        }
+    }
     private val dictionary by lazy {
         val path = File(context.noBackupFilesDir, "dictionary-v1-installed.db")
         if (!path.exists()) {
@@ -77,7 +110,10 @@ internal class SuggestionRepository private constructor(private val context: Con
     fun learn(word: String, korean: Boolean, selected: Boolean) = personal.learn(word, korean, selected)
 
     @Synchronized
-    fun clearPersonal() = personal.clearPersonal()
+    fun clearPersonal() {
+        personal.clearPersonal()
+        _personalRevision.value++
+    }
 
     companion object {
         @Volatile private var instance: SuggestionRepository? = null

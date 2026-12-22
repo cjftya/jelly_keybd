@@ -94,6 +94,12 @@ class JellyInputMethodService : InputMethodService() {
         clipboardHistory.capture()
         repository = PreferencesRepository(this)
         scope.launch {
+            suggestionRepository.personalRevision.collect {
+                clearSuggestions()
+                refreshSuggestions()
+            }
+        }
+        scope.launch {
             repository.values.collect {
                 val layoutChanged = preferences.koreanLayout != it.koreanLayout
                 val suggestionsChanged = preferences.showSuggestions != it.showSuggestions || preferences.learnSuggestions != it.learnSuggestions
