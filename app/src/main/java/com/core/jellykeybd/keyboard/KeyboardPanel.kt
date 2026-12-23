@@ -25,7 +25,7 @@ internal fun emojiGridRows(columns: Int): List<EmojiGridRow> =
 internal fun clipboardMaxScroll(count: Int, columns: Int, rowHeight: Float, viewport: Float): Float =
     (((count + columns - 1) / columns) * rowHeight - viewport).coerceAtLeast(0f)
 
-internal fun visibleClipboardIndices(count: Int, columns: Int, rowHeight: Float,
+internal fun visibleGridIndices(count: Int, columns: Int, rowHeight: Float,
                                     viewport: Float, scroll: Float): IntRange {
     if (count == 0 || viewport <= 0f || rowHeight <= 0f) return IntRange.EMPTY
     val first = (scroll / rowHeight).toInt() * columns

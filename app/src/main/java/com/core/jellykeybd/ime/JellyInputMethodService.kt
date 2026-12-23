@@ -164,10 +164,17 @@ class JellyInputMethodService : InputMethodService() {
                         preferences.placements, generation))
                     keyboard?.setPreferences(preferences)
                     scope.launch {
-                        try {
-                            repository.savePlacement(profile, placement, generation)
-                        } catch (_: IOException) {
-                            // Keep the live placement if durable storage is temporarily unavailable.
+                        for (attempt in 0..1) {
+                            try {
+                                repository.savePlacement(profile, placement, generation)
+                                break
+                            } catch (_: IOException) {
+                                if (attempt == 0) delay(300)
+                                if (preferences.resetGeneration != generation ||
+                                    preferences.placements[profile] != placement) break
+                                if (attempt == 1) Toast.makeText(this@JellyInputMethodService,
+                                    "키보드 크기와 위치를 저장하지 못했어요.", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -216,7 +223,7 @@ class JellyInputMethodService : InputMethodService() {
         updateScreenshotObserver()
     }
 
-    override fun onFinishInputView(finishingInput: Boolean) {
+    private fun finishInputSession() {
         inputViewActive = false
         session.learningEnabled = false
         updateScreenshotObserver()
@@ -225,17 +232,15 @@ class JellyInputMethodService : InputMethodService() {
         keyboard?.stopInput()
         session.finish(currentInputConnection)
         shift.cancelDoubleTap()
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        finishInputSession()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onFinishInput() {
-        inputViewActive = false
-        session.learningEnabled = false
-        updateScreenshotObserver()
-        clearSuggestions()
-        keyboard?.closePanel()
-        keyboard?.stopInput()
-        session.finish(currentInputConnection)
+        finishInputSession()
         info = null
         super.onFinishInput()
     }
@@ -478,7 +483,6 @@ class JellyInputMethodService : InputMethodService() {
         session.resetLearningToken()
         if (!clipboardAllowed(info)) return
         val connection = currentInputConnection ?: return
-        session.resetLearningToken()
         session.finish(connection)
         if (connection.performContextMenuAction(android.R.id.paste)) {
             keyboard?.closePanel()
@@ -574,4 +578,3 @@ class JellyInputMethodService : InputMethodService() {
         }
     }
 }
-

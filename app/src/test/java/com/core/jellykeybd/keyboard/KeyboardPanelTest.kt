@@ -24,10 +24,10 @@ class KeyboardPanelTest {
 
     @Test
     fun clipboardGridIncludesPartiallyVisibleRowsAndClampsToLastItem() {
-        assertEquals((0..5).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 0f).toList())
-        assertEquals((0..8).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 50f).toList())
-        assertEquals((6..9).toList(), visibleClipboardIndices(10, 3, 100f, 200f, 200f).toList())
-        assertTrue(visibleClipboardIndices(0, 3, 100f, 200f, 0f).isEmpty())
+        assertEquals((0..5).toList(), visibleGridIndices(10, 3, 100f, 200f, 0f).toList())
+        assertEquals((0..8).toList(), visibleGridIndices(10, 3, 100f, 200f, 50f).toList())
+        assertEquals((6..9).toList(), visibleGridIndices(10, 3, 100f, 200f, 200f).toList())
+        assertTrue(visibleGridIndices(0, 3, 100f, 200f, 0f).isEmpty())
     }
 
     @Test

@@ -6,20 +6,25 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 import java.io.File
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 
-/** All I/O is called off the UI thread. Serialize accesses, including settings reset. */
+/** All I/O is called off the UI thread. Coordinate personal data access across the IME and settings. */
 internal class SuggestionRepository private constructor(private val context: Context) {
 
     private val personal = PersonalDictionary(context)
     private val _personalRevision = MutableStateFlow(0L)
     val personalRevision = _personalRevision.asStateFlow()
 
-    // The lock covers only SQLite access, not slow storage provider I/O.
+    // Fair ordering keeps writes from starving. Never hold a personal lock for
+    // dictionary installation, indexed lookups or storage provider I/O.
+    private val personalLock = ReentrantReadWriteLock(true)
     fun backupPersonal(uri: Uri) = withTemporaryDatabase { file ->
-        synchronized(this) { personal.snapshot(file) }
+        personalLock.read { personal.snapshot(file) }
         file.inputStream().use { input ->
             val output = checkNotNull(context.contentResolver.openOutputStream(uri, "wt"))
             output.use { PersonalBackupArchive.write(input, it) }
@@ -31,7 +36,7 @@ internal class SuggestionRepository private constructor(private val context: Con
         input.use { archive ->
             file.outputStream().use { PersonalBackupArchive.read(archive, it) }
         }
-        synchronized(this) {
+        personalLock.write {
             personal.restore(file)
             _personalRevision.value++
         }
@@ -76,7 +81,6 @@ internal class SuggestionRepository private constructor(private val context: Con
         }
     }
 
-    @Synchronized
     fun suggest(context: SuggestionContext, korean: Boolean, personalized: Boolean): List<String> {
         if (context.prefix.isEmpty()) {
             return (if (korean) SuggestionDictionary.koreanNext else SuggestionDictionary.englishNext)[context.previousWord].orEmpty()
@@ -87,7 +91,7 @@ internal class SuggestionRepository private constructor(private val context: Con
         val args = arrayOf(language, key, prefixUpperBound(key))
         val candidates = mutableListOf<String>()
         if (personalized) readSource("personal dictionary") {
-            candidates.addAll(personal.matches(args))
+            candidates.addAll(personalLock.read { personal.matches(args) })
         }
         var baseAvailable = false
         readSource("indexed dictionary") {
@@ -106,13 +110,12 @@ internal class SuggestionRepository private constructor(private val context: Con
             .distinctBy { if (korean) it else it.lowercase(Locale.ROOT) }.take(3)
     }
 
-    @Synchronized
-    fun learn(word: String, korean: Boolean, selected: Boolean) = personal.learn(word, korean, selected)
+    fun learn(word: String, korean: Boolean, selected: Boolean) =
+        personalLock.write { personal.learn(word, korean, selected) }
 
-    @Synchronized
-    fun clearPersonal() {
+    fun clearPersonal(): Unit = personalLock.write {
         personal.clearPersonal()
-        _personalRevision.value++
+        _personalRevision.value += 1L
     }
 
     companion object {

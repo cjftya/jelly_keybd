@@ -5,7 +5,6 @@ import java.text.BreakIterator
 import java.util.Locale
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import com.core.jellykeybd.engine.CheonjiinEngine
 import com.core.jellykeybd.engine.CompositionUpdate
@@ -26,15 +25,6 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     private data class PunctuationComposition(val symbols: String, val index: Int)
 
     private val boundaries by lazy { BreakIterator.getCharacterInstance(Locale.ROOT) }
-
-    private fun deleteCharacter(connection: InputConnection): Boolean {
-        val before = connection.getTextBeforeCursor(128, 0)?.toString().orEmpty()
-        if (before.isNotEmpty()) {
-            val length = lastCharacterLength(before, boundaries)
-            if (length > 0) return connection.deleteSurroundingText(length, 0)
-        }
-        return connection.deleteSurroundingTextInCodePoints(1, 0)
-    }
 
     private val engine = CheonjiinEngine()
     private val qwertyEngine = QwertyHangulEngine()
@@ -126,9 +116,15 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
             }
             else -> {
                 val cursor = if (pendingCursor >= 0) pendingCursor else selectionEnd
-                cursorEdits.expect(if (cursor > 0) cursor - 1 else -1)
-                if (deleteCharacter(connection)) {
-                    if (typed.isNotEmpty()) typed = typed.dropLast(1)
+                val before = connection.getTextBeforeCursor(128, 0)?.toString().orEmpty()
+                val length = lastCharacterLength(before, boundaries)
+                // Editor offsets and Kotlin String lengths both count UTF-16 units.
+                cursorEdits.expect(if (length > 0 && cursor >= length) cursor - length else -1)
+                val deleted = if (length > 0) connection.deleteSurroundingText(length, 0)
+                    else connection.deleteSurroundingTextInCodePoints(1, 0)
+                if (deleted) {
+                    if (length > 0 && typed.endsWith(before.takeLast(length))) typed = typed.dropLast(length)
+                    else resetLearningToken()
                 } else {
                     resetLearningToken()
                     cursorEdits.clear()
@@ -184,24 +180,15 @@ internal class InputSession(private val uptimeMillis: () -> Long = SystemClock::
     fun acceptSuggestion(connection: InputConnection, context: SuggestionContext, word: String, korean: Boolean): Boolean {
         connection.beginBatchEdit()
         try {
-            val request = ExtractedTextRequest().apply {
-                hintMaxChars = 96
-                hintMaxLines = 1
-            }
-            val extracted = connection.getExtractedText(request, 0) ?: return false
-            val text = extracted.text?.toString() ?: return false
-            val cursor = extracted.selectionEnd
-            if (extracted.startOffset < 0 || cursor != extracted.selectionStart || cursor !in 0..text.length) return false
-            val before = text.substring((cursor - 96).coerceAtLeast(0), cursor)
-            val after = text.getOrNull(cursor)?.toString().orEmpty()
-            if (SuggestionContext.read(before, after, korean) != context) return false
+            val current = connection.readReplacement(korean) ?: return false
+            if (current.context != context) return false
 
             finish(connection)
             if (context.prefix.isNotEmpty()) {
-                val end = extracted.startOffset + cursor
+                val end = current.end ?: return false
                 if (!connection.setComposingRegion(end - context.prefix.length, end)) return false
             }
-            val suffix = if (after.isEmpty()) " " else ""
+            val suffix = if (current.atEnd) " " else ""
             val success = connection.commitText(word + suffix, 1)
             resetLearningToken()
             if (!success) connection.finishComposingText()
