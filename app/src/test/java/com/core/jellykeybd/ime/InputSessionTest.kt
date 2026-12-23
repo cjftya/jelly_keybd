@@ -265,4 +265,44 @@ class InputSessionTest {
         session.selection(editor, 3, 3, -1, previousEnd = 1)
         assertEquals("ㅋㅋㅋ", session.typedWord)
     }
+
+    @Test fun deletingEmojiKeepsQueuedHangulAndLearningAligned() {
+        val emoji = "👨‍👩‍👧"
+        val connection = Proxy.newProxyInstance(
+            InputConnection::class.java.classLoader, arrayOf(InputConnection::class.java)
+        ) { _, method, args ->
+            when (method.name) {
+                "getTextBeforeCursor" -> "앞$emoji"
+                "deleteSurroundingText" -> {
+                    assertEquals(emoji.length, args!![0])
+                    true
+                }
+                else -> true
+            }
+        } as InputConnection
+        session.selection(connection, 1, 1, -1)
+        session.learningEnabled = true
+        session.text(connection, emoji)
+        session.delete(connection)
+        session.consonant(connection, "ㄱㅋㄲ", 650)
+        session.selection(connection, 1, 1, -1)
+        session.vowel(connection, 'ㅣ')
+        assertEquals("기", session.typedWord)
+    }
+
+    @Test fun suggestionUsesAbsoluteOffsetOfPartialWindow() {
+        val result = replacement("앞 hel!", 5, 5, 120, false)
+        assertEquals(Replacement(SuggestionContext("hel", null), 125, false), result)
+    }
+
+    @Test fun suggestionRejectsSelectionOrMidWordCursor() {
+        assertEquals(null, replacement("hello", 2, 4, 0, false))
+        assertEquals(null, replacement("hello", 2, 2, 0, false))
+        assertEquals(null, replacement("hello", 6, 6, 0, false))
+    }
+
+    @Test fun unknownOffsetsCannotBecomeAbsolutePositions() {
+        assertEquals(null, replacement("한글", 2, 2, -1, true)!!.end)
+        assertEquals(null, replacement("한글", 2, 2, Int.MAX_VALUE, true)!!.end)
+    }
 }

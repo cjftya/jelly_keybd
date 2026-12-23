@@ -44,7 +44,7 @@ internal data class Placement(val left: Int, val width: Int, val height: Int, va
     }
 }
 
-internal enum class Grip { TOP, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, MOVE_HORIZONTAL }
+internal enum class Grip { TOP, LEFT, RIGHT, MOVE_HORIZONTAL }
 
 // Reserve drawing room once. Keep the host's inset tied to the actual pre-drag
 // height, which can be smaller than the saved height in multi-window mode.
@@ -103,15 +103,15 @@ internal class KeyboardGeometry(
         }
         val right = start.left + start.width
         val left = when (grip) {
-            Grip.LEFT, Grip.TOP_LEFT -> (start.left + dx).coerceIn(0, right - minWidth)
+            Grip.LEFT -> (start.left + dx).coerceIn(0, right - minWidth)
             else -> start.left
         }
         val newRight = when (grip) {
-            Grip.RIGHT, Grip.TOP_RIGHT -> (right + dx).coerceIn(left + minWidth, viewportWidth)
+            Grip.RIGHT -> (right + dx).coerceIn(left + minWidth, viewportWidth)
             else -> right
         }
         val height = when (grip) {
-            Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT ->
+            Grip.TOP ->
                 (start.height - dy).coerceIn(minHeight, maxExtent)
             else -> start.height
         }

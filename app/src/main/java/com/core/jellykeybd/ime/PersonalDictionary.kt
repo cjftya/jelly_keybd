@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.util.Locale
 
-/** Access is serialized by SuggestionRepository, including settings resets. */
+/** SuggestionRepository guards writes and allows concurrent reads. */
 internal class PersonalDictionary(context: Context, databaseName: String = "personal-words.db") {
     private val personal = object : SQLiteOpenHelper(context, databaseName, null, SCHEMA_VERSION) {
         override fun onCreate(db: SQLiteDatabase) {

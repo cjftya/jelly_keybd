@@ -18,7 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
-import org.json.JSONObject
 
 internal sealed interface ClipboardContent {
     data class Text(val value: String) : ClipboardContent
@@ -56,23 +55,21 @@ internal class ClipboardHistory(
     private val snapshot: ClipboardSnapshot
         get() = ClipboardSnapshot(clips.sortedByDescending { it in pinned }, readState)
 
-    init {
-        scope.launch {
-            val records = withContext(Dispatchers.IO) { restoreHistory() }
-            records.forEach { (item, isPinned) ->
-                clips.add(item)
-                if (isPinned) pinned.add(item)
-            }
-            textTracker.restore(store.getLong("text_timestamp", 0L), store.getString("text_fingerprint", null))
-            savedImageTimestamp = store.getLong("image_timestamp", 0L)
-            restoring = false
-            changeReadState(ClipboardReadState.READY)
-            val reads = pendingReads.drain()
-            reads.forEachIndexed { index, read ->
-                // Text is captured when the callback arrives. Image URI grants may
-                // already have expired for older clips, so only read the latest image.
-                processRead(read, retryImages = true, readImages = index == reads.lastIndex)
-            }
+    private val restoreJob = scope.launch {
+        val records = withContext(ClipboardPersistence.dispatcher) { restoreHistory() }
+        records.forEach { (item, isPinned) ->
+            clips.add(item)
+            if (isPinned) pinned.add(item)
+        }
+        textTracker.restore(store.getLong("text_timestamp", 0L), store.getString("text_fingerprint", null))
+        savedImageTimestamp = store.getLong("image_timestamp", 0L)
+        restoring = false
+        changeReadState(ClipboardReadState.READY)
+        val reads = pendingReads.drain()
+        reads.forEachIndexed { index, read ->
+            // Text is captured when the callback arrives. Image URI grants may
+            // already have expired for older clips, so only read the latest image.
+            processRead(read, retryImages = true, readImages = index == reads.lastIndex)
         }
     }
 
@@ -185,6 +182,7 @@ internal class ClipboardHistory(
     }
 
     suspend fun importScreenshot(candidate: ScreenshotClips.Candidate, canImport: () -> Boolean) {
+        restoreJob.join()
         if (restoring || !canImport()) return
         val id = "${candidate.uri}:${candidate.addedMs}"
         if (id in store.getStringSet("screenshots_seen", emptySet()).orEmpty()) return
@@ -292,19 +290,14 @@ internal class ClipboardHistory(
     }
 
     private fun saveHistory() {
-        val records = JSONArray()
-        clips.forEach { item ->
-            val record = JSONObject().put("pinned", item in pinned)
+        val entries = clips.map { item ->
             when (item) {
-                is ClipboardContent.Text -> record.put("text", item.value)
-                is ClipboardContent.Image -> record.put("file", item.file.name).put("mime", item.mimeType)
+                is ClipboardContent.Text -> ClipboardPersistence.Entry(item.value, null, null, item in pinned)
+                is ClipboardContent.Image -> ClipboardPersistence.Entry(null, item.file.name, item.mimeType, item in pinned)
             }
-            records.put(record)
         }
-        store.edit().putString("items", records.toString())
-            .putLong("text_timestamp", textTracker.savedTimestamp)
-            .putString("text_fingerprint", textTracker.savedFingerprint)
-            .putLong("image_timestamp", savedImageTimestamp).apply()
+        ClipboardPersistence.save(store, entries, textTracker.savedTimestamp,
+            textTracker.savedFingerprint, savedImageTimestamp)
     }
 
     private fun restoreHistory(): List<Pair<ClipboardContent, Boolean>> {
@@ -351,4 +344,3 @@ internal class ClipboardHistory(
         const val SHARE_GRACE_MS = 5 * 60 * 1000L
     }
 }
-

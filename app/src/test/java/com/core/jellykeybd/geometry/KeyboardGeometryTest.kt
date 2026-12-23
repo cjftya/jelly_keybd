@@ -28,12 +28,12 @@ class KeyboardGeometryTest {
         assertEquals(260, resized.width)
     }
 
-    @Test fun cornerMovesTwoEdgesIndependentlyAndPreservesBottom() {
+    @Test fun rightEdgeIgnoresVerticalDrift() {
         val initial = geometry.restore(null)
-        val resized = geometry.drag(initial, Grip.TOP_RIGHT, 44, -37)
+        val resized = geometry.drag(initial, Grip.RIGHT, 44, -37)
         assertEquals(initial.left, resized.left)
         assertEquals(initial.width + 44, resized.width)
-        assertEquals(initial.height + 37, resized.height)
+        assertEquals(initial.height, resized.height)
         assertEquals(initial.bottom, resized.bottom)
     }
 
@@ -99,18 +99,16 @@ class KeyboardGeometryTest {
         assertEquals(moved, geometry.restore(geometry.save(moved, saved, heightChanged = false)))
     }
 
-    @Test fun heightPreviewKeepsHostInsetStableForTopAndCornerDrags() {
+    @Test fun heightPreviewKeepsHostInsetStableForTopDrags() {
         val start = geometry.restore(null)
         val initial = start.height + 24
         val preview = geometry.beginHeightPreview(initial)
         val measured = preview.extent + 24
         assertEquals(481, preview.extent)
-        for (grip in listOf(Grip.TOP, Grip.TOP_LEFT, Grip.TOP_RIGHT)) {
-            for (dy in listOf(-300, -20, 50, 300, 0)) {
-                val next = geometry.drag(start, grip, 0, dy)
-                assertEquals(next, next.fitHeight(preview.extent))
-                assertEquals(initial, measured - preview.insetOffset(measured))
-            }
+        for (dy in listOf(-300, -20, 50, 300, 0)) {
+            val next = geometry.drag(start, Grip.TOP, 0, dy)
+            assertEquals(next, next.fitHeight(preview.extent))
+            assertEquals(initial, measured - preview.insetOffset(measured))
         }
     }
 
@@ -178,5 +176,16 @@ class KeyboardGeometryTest {
         val original = geometry.restore(null)
         assertEquals(original.copy(height = 180), geometry.drag(original, Grip.TOP, 0, 1000))
         assertEquals(original.copy(height = 481), geometry.drag(original, Grip.TOP, 0, -1000))
+    }
+
+    @Test fun foldingAndUnfoldingRestoresEachProfilesRequestedHeight() {
+        val compact = KeyboardGeometry(360, 820, 1f, 20)
+        val expanded = KeyboardGeometry(800, 1000, 1f, 20)
+        val small = compact.save(compact.restore(null).copy(height = 310))
+        val large = expanded.save(expanded.restore(null).copy(height = 410))
+        val split = KeyboardGeometry(800, 400, 1f, 20)
+        val resized = split.save(split.restore(large).copy(width = 550), large, heightChanged = false)
+        assertEquals(310, compact.restore(small).height)
+        assertEquals(410, expanded.restore(resized).height)
     }
 }
