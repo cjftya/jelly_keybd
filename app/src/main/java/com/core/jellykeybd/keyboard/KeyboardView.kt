@@ -455,6 +455,7 @@ internal class KeyboardView(
         if (changed && grip == null) {
             localPlacement = saved
             placement = geometry?.restore(saved)
+            migratePlacementIfNeeded()
             requestLayout()
         }
         invalidate()
@@ -495,7 +496,9 @@ internal class KeyboardView(
         val right = (systemRight - (parentView?.paddingRight ?: 0)).coerceAtLeast(0)
         val bottom = (systemBottom - (parentView?.paddingBottom ?: 0)).coerceAtLeast(0)
         val effectiveWidth = (availableWidth - left - right).coerceAtLeast(1)
-        val currentProfile = displayProfile(configuration, (effectiveWidth / density).roundToInt())
+        // Insets and temporary parent constraints should not select a different saved profile.
+        val currentProfile = displayProfile(configuration, configuration.screenWidthDp.takeIf { it > 0 }
+            ?: (effectiveWidth / density).roundToInt())
         if (profile != currentProfile || viewportWidth != effectiveWidth ||
             viewportHeight != availableHeight || viewportDensity != density ||
             navigationBottom != bottom ||
@@ -510,12 +513,29 @@ internal class KeyboardView(
             navigationBottom = bottom
             safeLeft = left
             safeRight = right
-            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom)
+            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom,
+                configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+            migratePlacementIfNeeded()
             placement = geometry?.restore(localPlacement)
         }
         val current = checkNotNull(placement)
         val desired = (heightPreview?.extent ?: (current.height + current.bottom)) + navigationBottom
         setMeasuredDimension(availableWidth, resolveSize(desired, heightMeasureSpec))
+    }
+
+    private fun migratePlacementIfNeeded() {
+        val saved = localPlacement ?: return
+        val migrated = geometry?.migrate(saved) ?: return
+        if (migrated == saved) return
+        localPlacement = migrated
+        val migrationProfile = profile
+        val generation = preferences.resetGeneration
+        // Avoid writing preferences during measurement. A later resize or reset wins.
+        post {
+            if (isAttachedToWindow && profile == migrationProfile &&
+                preferences.resetGeneration == generation && localPlacement == migrated
+            ) onPlacement(migrationProfile, migrated, generation)
+        }
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1336,14 +1356,14 @@ internal class KeyboardView(
                 }
                 // Only the visible center handle resizes height. The unused toolbar center
                 // can move the keyboard without changing its size or bottom anchor.
-                val centerHandle = top && kotlin.math.abs(event.x - panel.exactCenterX()) <= dp(24f)
+                val centerHandle = top && kotlin.math.abs(event.x - panel.exactCenterX()) <= dp(18f)
                 val emptyToolbar = activePanel == null && !showingSuggestions && !showingQuickClip &&
                     event.x >= (if (clipboardAvailable) clipboard.right else emoji.right) &&
                     event.x < reset.left && event.y < toolbar.bottom
                 grip = when {
                     confirmingClipDeletion -> null
-                    event.x < panel.left + edge -> if (top) Grip.TOP_LEFT else Grip.LEFT
-                    event.x > panel.right - edge -> if (top) Grip.TOP_RIGHT else Grip.RIGHT
+                    event.x < panel.left + edge -> Grip.LEFT
+                    event.x > panel.right - edge -> Grip.RIGHT
                     toolPressed != 0 || pressed >= 0 -> null
                     centerHandle -> Grip.TOP
                     emptyToolbar -> Grip.MOVE_HORIZONTAL
@@ -1380,7 +1400,11 @@ internal class KeyboardView(
                     val dx = event.rawX - event.x + x - downX
                     val dy = event.rawY - event.y + y - downY
                     if (placement == start) {
-                        val distanceSquared = if (action == Grip.MOVE_HORIZONTAL) dx * dx else dx * dx + dy * dy
+                        val distanceSquared = when (action) {
+                            Grip.TOP -> dy * dy
+                            Grip.LEFT, Grip.RIGHT, Grip.MOVE_HORIZONTAL -> dx * dx
+                            Grip.TOP_LEFT, Grip.TOP_RIGHT -> dx * dx + dy * dy
+                        }
                         if (distanceSquared <= touchSlop * touchSlop) return true
                     }
                     val next = geometry?.drag(start, action, dx.roundToInt(), dy.roundToInt())

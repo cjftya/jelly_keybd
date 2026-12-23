@@ -23,6 +23,7 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
 import com.core.jellykeybd.data.KeyboardPreferences
+import com.core.jellykeybd.geometry.PlacementOverrides
 import com.core.jellykeybd.data.KoreanLayout
 import com.core.jellykeybd.data.PreferencesRepository
 import com.core.jellykeybd.keyboard.Board
@@ -47,6 +48,10 @@ class JellyInputMethodService : InputMethodService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var repository: PreferencesRepository
     private var preferences = KeyboardPreferences()
+    // Placement changes are owned by this live IME session. DataStore emissions may lag
+    // behind successive gestures; never let them overwrite the latest local placement.
+    private val placementOverrides = PlacementOverrides()
+    private var preferencesLoaded = false
     private val session = InputSession()
     private lateinit var clipboard: ClipboardManager
     private lateinit var clipboardHistory: ClipboardHistory
@@ -100,12 +105,18 @@ class JellyInputMethodService : InputMethodService() {
             }
         }
         scope.launch {
-            repository.values.collect {
+            repository.values.collect { persisted ->
+                val it = persisted.copy(placements = placementOverrides.reconcile(
+                    persisted.placements, persisted.resetGeneration))
                 val layoutChanged = preferences.koreanLayout != it.koreanLayout
                 val suggestionsChanged = preferences.showSuggestions != it.showSuggestions || preferences.learnSuggestions != it.learnSuggestions
                 val screenshotsChanged = preferences.screenshotClipsSince != it.screenshotClipsSince
                 preferences = it
                 keyboard?.setPreferences(it)
+                if (!preferencesLoaded) {
+                    preferencesLoaded = true
+                    keyboard?.visibility = View.VISIBLE
+                }
                 if (layoutChanged) {
                     if (mode.board.isKorean) {
                         keyboard?.stopInput()
@@ -148,17 +159,24 @@ class JellyInputMethodService : InputMethodService() {
             ::systemPaste,
             { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             { profile, placement, generation ->
-                scope.launch {
-                    try {
-                        repository.savePlacement(profile, placement, generation)
-                    } catch (_: IOException) {
-                        // Keep the live placement if durable storage is temporarily unavailable.
+                if (placementOverrides.record(profile, placement, generation)) {
+                    preferences = preferences.copy(placements = placementOverrides.reconcile(
+                        preferences.placements, generation))
+                    keyboard?.setPreferences(preferences)
+                    scope.launch {
+                        try {
+                            repository.savePlacement(profile, placement, generation)
+                        } catch (_: IOException) {
+                            // Keep the live placement if durable storage is temporarily unavailable.
+                        }
                     }
                 }
             }
         ).also {
             keyboard = it
             it.setPreferences(preferences)
+            // Do not draw a default-sized keyboard before the first persisted size arrives.
+            if (!preferencesLoaded) it.visibility = View.INVISIBLE
             updateKeyboard()
         }
     }
