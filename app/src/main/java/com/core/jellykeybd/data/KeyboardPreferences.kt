@@ -52,9 +52,12 @@ class PreferencesRepository(context: Context) {
     }.map { preferences ->
         val placements = preferences.asMap().mapNotNull { (key, value) ->
             if (!key.name.startsWith(placementPrefix)) return@mapNotNull null
-            val parts = (value as? String)?.split(',')?.mapNotNull(String::toFloatOrNull)
-            if (parts?.size != 4 || parts.any { !it.isFinite() }) return@mapNotNull null
-            key.name.removePrefix(placementPrefix) to SavedPlacement(parts[0], parts[1], parts[2], parts[3])
+            val parts = (value as? String)?.split(',') ?: return@mapNotNull null
+            if (parts.size !in 4..5) return@mapNotNull null
+            val numbers = parts.map { it.toFloatOrNull()?.takeIf { number -> number.isFinite() } ?: return@mapNotNull null }
+            val heightDp = numbers.getOrNull(4)?.takeIf { it > 0f }
+            if (numbers[2] <= 0f || (parts.size == 5 && heightDp == null)) return@mapNotNull null
+            key.name.removePrefix(placementPrefix) to SavedPlacement(numbers[0], numbers[1], numbers[2], numbers[3], heightDp)
         }.toMap()
         KeyboardPreferences(
             KeyboardTheme.entries.firstOrNull { it.name == preferences[theme] } ?: KeyboardTheme.SYSTEM,
@@ -86,7 +89,8 @@ class PreferencesRepository(context: Context) {
             if ((it[generation] ?: 0) == expectedGeneration) {
                 val key = stringPreferencesKey(placementPrefix + profile)
                 if (value == null) it.remove(key)
-                else it[key] = listOf(value.left, value.width, value.height, value.bottom).joinToString(",")
+                else it[key] = (listOf(value.left, value.width, value.height, value.bottom) +
+                    listOfNotNull(value.heightDp)).joinToString(",")
             }
         }
     }

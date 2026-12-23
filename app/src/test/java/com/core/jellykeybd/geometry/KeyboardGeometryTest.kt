@@ -6,13 +6,13 @@ import org.junit.Test
 class KeyboardGeometryTest {
     private val geometry = KeyboardGeometry(900, 800, 1f, 24)
 
-    @Test fun portraitDefaultUsesMoreSpaceButRespectsHeightCap() {
-        assertEquals(312, KeyboardGeometry(400, 800, 1f, 24).restore(null).height)
+    @Test fun portraitDefaultUsesStableHeight() {
+        assertEquals(324, KeyboardGeometry(400, 800, 1f, 24).restore(null).height)
         assertEquals(324, KeyboardGeometry(400, 900, 1f, 24).restore(null).height)
     }
 
-    @Test fun landscapeDefaultRetainsPreviousHeight() {
-        assertEquals(280, geometry.restore(null).height)
+    @Test fun landscapeDefaultUsesStableHeight() {
+        assertEquals(288, geometry.restore(null).height)
     }
 
     @Test fun customHeightIsPreservedInsteadOfApplyingNewDefault() {
@@ -119,6 +119,59 @@ class KeyboardGeometryTest {
         assertEquals(0, preview.insetOffset(240))
         assertEquals(80, preview.insetOffset(320))
         assertEquals(0, preview.insetOffset(200))
+    }
+
+    @Test fun requestedHeightStaysStableWhenViewportChanges() {
+        val initial = KeyboardGeometry(400, 800, 1f, 24)
+        val smaller = KeyboardGeometry(400, 650, 1f, 24)
+        val saved = initial.save(initial.restore(null).copy(height = 320))
+        assertEquals(320, smaller.restore(saved).height)
+        assertEquals(320, initial.restore(saved).height)
+        assertEquals(initial.restore(null).height, smaller.restore(null).height)
+    }
+
+    @Test fun migrationPreservesLegacyHeightAndDoesNotRecomputeItLater() {
+        val initial = KeyboardGeometry(400, 1600, 2f, 48)
+        val legacy = SavedPlacement(0f, 1f, .4f, 0f)
+        val migrated = initial.migrate(legacy)
+        assertEquals(320f, migrated.heightDp!!, 0f)
+        assertEquals(initial.restore(legacy), initial.restore(migrated))
+        assertEquals(migrated, initial.migrate(migrated))
+        assertEquals(320, KeyboardGeometry(400, 650, 1f, 24).restore(migrated).height)
+    }
+
+    @Test fun constrainedHorizontalResizePreservesRequestedHeight() {
+        val initial = KeyboardGeometry(400, 800, 1f, 24)
+        val saved = initial.save(initial.restore(null).copy(height = 400))
+        val smaller = KeyboardGeometry(400, 400, 1f, 24, landscape = false)
+        val clamped = smaller.restore(saved)
+        val resized = smaller.drag(clamped, Grip.RIGHT, -50, 0)
+        val updated = smaller.save(resized, saved, heightChanged = false)
+        assertEquals(400f, updated.heightDp!!, 0f)
+        assertEquals(400, initial.restore(updated).height)
+    }
+
+    @Test fun defaultHeightRecoversAfterTemporaryViewportConstraint() {
+        val small = KeyboardGeometry(400, 400, 1f, 24, landscape = false)
+        val saved = small.save(small.restore(null), heightChanged = false)
+        assertEquals(324, KeyboardGeometry(400, 800, 1f, 24).restore(saved).height)
+    }
+
+    @Test fun delayedStoreUpdatesCannotReplaceNewerGesture() {
+        val overrides = PlacementOverrides()
+        val first = geometry.save(geometry.restore(null))
+        val latest = geometry.save(geometry.restore(null).copy(height = 400))
+        val profile = "standard_portrait"
+        overrides.reconcile(emptyMap(), 3)
+        overrides.record(profile, first, 3)
+        overrides.record(profile, latest, 3)
+        assertEquals(latest, overrides.reconcile(mapOf(profile to first), 3)[profile])
+        assertEquals(latest, overrides.reconcile(mapOf(profile to latest), 3)[profile])
+        overrides.record(profile, null, 3)
+        assertEquals(null, overrides.reconcile(mapOf(profile to latest), 3)[profile])
+        assertEquals(emptyMap<String, SavedPlacement>(), overrides.reconcile(emptyMap(), 4))
+        assertEquals(false, overrides.record(profile, latest, 3))
+        assertEquals(emptyMap<String, SavedPlacement>(), overrides.reconcile(emptyMap(), 4))
     }
 
     @Test fun topResizeClampsToHeightLimits() {
