@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.core.jellykeybd.geometry.DEFAULT_HEIGHT_DP
 import com.core.jellykeybd.geometry.SavedPlacement
 import java.io.IOException
 import kotlinx.coroutines.flow.catch
@@ -30,7 +31,8 @@ data class KeyboardPreferences(
     val koreanLayout: KoreanLayout = KoreanLayout.CHEONJIIN,
     val showSuggestions: Boolean = false,
     val screenshotClipsSince: Long = 0L,
-    val learnSuggestions: Boolean = true
+    val learnSuggestions: Boolean = true,
+    val heightDp: Float? = null
 )
 
 class PreferencesRepository(context: Context) {
@@ -45,6 +47,7 @@ class PreferencesRepository(context: Context) {
     private val repeat = intPreferencesKey("repeat")
     private val interval = intPreferencesKey("interval")
     private val generation = intPreferencesKey("reset_generation")
+    private val sharedHeight = floatPreferencesKey("keyboard_height_dp")
     private val placementPrefix = "placement_"
 
     val values = store.data.catch {
@@ -70,7 +73,8 @@ class PreferencesRepository(context: Context) {
             KoreanLayout.entries.firstOrNull { it.name == preferences[koreanLayout] } ?: KoreanLayout.CHEONJIIN,
             preferences[suggestions] ?: false,
             preferences[screenshots] ?: 0L,
-            preferences[learning] ?: true
+            preferences[learning] ?: true,
+            preferences[sharedHeight]?.takeIf { height -> height.isFinite() && height > 0f }
         )
     }
 
@@ -87,6 +91,8 @@ class PreferencesRepository(context: Context) {
     suspend fun savePlacement(profile: String, value: SavedPlacement?, expectedGeneration: Int) {
         store.edit {
             if ((it[generation] ?: 0) == expectedGeneration) {
+                val requested = value?.heightDp ?: DEFAULT_HEIGHT_DP
+                if (it[sharedHeight] != requested) it[sharedHeight] = requested
                 val key = stringPreferencesKey(placementPrefix + profile)
                 if (value == null) it.remove(key)
                 else it[key] = (listOf(value.left, value.width, value.height, value.bottom) +
@@ -97,6 +103,7 @@ class PreferencesRepository(context: Context) {
 
     suspend fun resetPlacements() {
         store.edit { preferences ->
+            preferences.remove(sharedHeight)
             preferences.asMap().keys.filter { it.name.startsWith(placementPrefix) }
                 .forEach { preferences.remove(it) }
             preferences[generation] = (preferences[generation] ?: 0) + 1

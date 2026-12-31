@@ -106,8 +106,7 @@ class JellyInputMethodService : InputMethodService() {
         }
         scope.launch {
             repository.values.collect { persisted ->
-                val it = persisted.copy(placements = placementOverrides.reconcile(
-                    persisted.placements, persisted.resetGeneration))
+                val it = persisted.withPlacementOverrides()
                 val layoutChanged = preferences.koreanLayout != it.koreanLayout
                 val suggestionsChanged = preferences.showSuggestions != it.showSuggestions || preferences.learnSuggestions != it.learnSuggestions
                 val screenshotsChanged = preferences.screenshotClipsSince != it.screenshotClipsSince
@@ -160,8 +159,8 @@ class JellyInputMethodService : InputMethodService() {
             { startActivity(Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
             { profile, placement, generation ->
                 if (placementOverrides.record(profile, placement, generation)) {
-                    preferences = preferences.copy(placements = placementOverrides.reconcile(
-                        preferences.placements, generation))
+                    preferences = preferences.withPlacementOverrides()
+                    val requestedHeight = preferences.heightDp
                     keyboard?.setPreferences(preferences)
                     scope.launch {
                         for (attempt in 0..1) {
@@ -171,6 +170,7 @@ class JellyInputMethodService : InputMethodService() {
                             } catch (_: IOException) {
                                 if (attempt == 0) delay(300)
                                 if (preferences.resetGeneration != generation ||
+                                    preferences.heightDp != requestedHeight ||
                                     preferences.placements[profile] != placement) break
                                 if (attempt == 1) Toast.makeText(this@JellyInputMethodService,
                                     "키보드 크기와 위치를 저장하지 못했어요.", Toast.LENGTH_SHORT).show()
@@ -252,6 +252,11 @@ class JellyInputMethodService : InputMethodService() {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         session.selection(currentInputConnection, newSelStart, newSelEnd, candidatesEnd, oldSelEnd)
         refreshSuggestions()
+    }
+
+    private fun KeyboardPreferences.withPlacementOverrides(): KeyboardPreferences {
+        val merged = placementOverrides.reconcile(placements, resetGeneration)
+        return copy(placements = merged, heightDp = placementOverrides.heightDp ?: heightDp)
     }
 
     override fun onComputeInsets(outInsets: Insets) {

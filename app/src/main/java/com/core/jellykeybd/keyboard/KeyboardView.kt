@@ -54,7 +54,9 @@ internal class KeyboardView(
     private var preferences = KeyboardPreferences()
     private var geometry: KeyboardGeometry? = null
     private var placement: Placement? = null
-    private var localPlacement: SavedPlacement? = null
+    private var pendingMigration: Pair<String, SavedPlacement>? = null
+    private val requestedHeightDp: Float?
+        get() = preferences.heightDp ?: pendingMigration?.second?.heightDp
     private var profile = ""
     private var navigationBottom = 0
     private var safeLeft = 0
@@ -435,19 +437,19 @@ internal class KeyboardView(
     }
 
     fun setPreferences(value: KeyboardPreferences) {
-        val saved = value.placements[profile]
-        val changed = saved != preferences.placements[profile] || value.resetGeneration != preferences.resetGeneration
-        if (value.resetGeneration != preferences.resetGeneration) {
+        val reset = value.resetGeneration != preferences.resetGeneration
+        val changed = reset || value.heightDp != preferences.heightDp ||
+            value.placements[profile] != preferences.placements[profile] ||
+            (value.heightDp == null && value.placements != preferences.placements)
+        if (reset) {
+            pendingMigration = null
             stopInput()
-            localPlacement = saved
         }
         val fontChanged = preferences.fontScale != value.fontScale
         preferences = value
         if (fontChanged && activePanel == KeyboardPanel.CLIPBOARD) buildTargets()
         if (changed && grip == null) {
-            localPlacement = saved
-            placement = geometry?.restore(saved)
-            migratePlacementIfNeeded()
+            restorePlacement()
             requestLayout()
         }
         invalidate()
@@ -497,7 +499,6 @@ internal class KeyboardView(
             safeLeft != left || safeRight != right
         ) {
             if (grip != null) stopInput()
-            if (profile != currentProfile) localPlacement = preferences.placements[currentProfile]
             profile = currentProfile
             viewportWidth = effectiveWidth
             viewportHeight = availableHeight
@@ -505,29 +506,30 @@ internal class KeyboardView(
             navigationBottom = bottom
             safeLeft = left
             safeRight = right
-            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom,
-                configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
-            migratePlacementIfNeeded()
-            placement = geometry?.restore(localPlacement)
+            geometry = KeyboardGeometry(effectiveWidth, availableHeight, density, bottom)
+            restorePlacement()
         }
         val current = checkNotNull(placement)
         val desired = (heightPreview?.extent ?: (current.height + current.bottom)) + navigationBottom
         setMeasuredDimension(availableWidth, resolveSize(desired, heightMeasureSpec))
     }
 
-    private fun migratePlacementIfNeeded() {
-        val saved = localPlacement ?: return
-        val migrated = geometry?.migrate(saved) ?: return
-        if (migrated == saved) return
-        localPlacement = migrated
-        val migrationProfile = profile
-        val generation = preferences.resetGeneration
-        // Avoid writing preferences during measurement. A later resize or reset wins.
-        post {
-            if (isAttachedToWindow && profile == migrationProfile &&
-                preferences.resetGeneration == generation && localPlacement == migrated
-            ) onPlacement(migrationProfile, migrated, generation)
+    private fun restorePlacement() {
+        val layout = geometry ?: return
+        if (preferences.heightDp != null) pendingMigration = null
+        if (preferences.heightDp == null && pendingMigration == null) {
+            layout.migrationSource(preferences.placements, profile)?.let { source ->
+                pendingMigration = source
+                val generation = preferences.resetGeneration
+                // Keep the first measured height across rotation, but let a gesture or reset win.
+                post {
+                    if (isAttachedToWindow && pendingMigration === source &&
+                        preferences.resetGeneration == generation && preferences.heightDp == null
+                    ) onPlacement(source.first, source.second, generation)
+                }
+            }
         }
+        placement = layout.restore(preferences.placements[profile], requestedHeightDp)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -1217,9 +1219,14 @@ internal class KeyboardView(
                 val placementChanged = placement != dragStart && grip != null
                 if (placementChanged) {
                     val current = checkNotNull(placement)
-                    localPlacement = geometry?.save(current, localPlacement, heightChanged = current.height != dragStart?.height)
+                    val saved = checkNotNull(geometry).save(
+                        current, preferences.placements[profile],
+                        heightChanged = grip == Grip.TOP && current.height != dragStart?.height,
+                        sharedHeightDp = requestedHeightDp
+                    )
+                    pendingMigration = null
                     dragStart = null
-                    onPlacement(profile, localPlacement, preferences.resetGeneration)
+                    onPlacement(profile, saved, preferences.resetGeneration)
                     // stopInput collapses a height preview. Width-only moves need a region update.
                     if (heightPreview == null) requestLayout()
                 } else if (grip != null) {
@@ -1441,7 +1448,7 @@ internal class KeyboardView(
     }
 
     private fun resetPlacement() {
-        localPlacement = null
+        pendingMigration = null
         placement = geometry?.restore(null)
         onPlacement(profile, null, preferences.resetGeneration)
         requestLayout()

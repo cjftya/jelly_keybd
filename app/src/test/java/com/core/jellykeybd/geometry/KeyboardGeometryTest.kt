@@ -12,7 +12,7 @@ class KeyboardGeometryTest {
     }
 
     @Test fun landscapeDefaultUsesStableHeight() {
-        assertEquals(288, geometry.restore(null).height)
+        assertEquals(324, geometry.restore(null).height)
     }
 
     @Test fun customHeightIsPreservedInsteadOfApplyingNewDefault() {
@@ -104,7 +104,7 @@ class KeyboardGeometryTest {
         val initial = start.height + 24
         val preview = geometry.beginHeightPreview(initial)
         val measured = preview.extent + 24
-        assertEquals(481, preview.extent)
+        assertEquals(656, preview.extent)
         for (dy in listOf(-300, -20, 50, 300, 0)) {
             val next = geometry.drag(start, Grip.TOP, 0, dy)
             assertEquals(next, next.fitHeight(preview.extent))
@@ -141,7 +141,7 @@ class KeyboardGeometryTest {
     @Test fun constrainedHorizontalResizePreservesRequestedHeight() {
         val initial = KeyboardGeometry(400, 800, 1f, 24)
         val saved = initial.save(initial.restore(null).copy(height = 400))
-        val smaller = KeyboardGeometry(400, 400, 1f, 24, landscape = false)
+        val smaller = KeyboardGeometry(400, 400, 1f, 24)
         val clamped = smaller.restore(saved)
         val resized = smaller.drag(clamped, Grip.RIGHT, -50, 0)
         val updated = smaller.save(resized, saved, heightChanged = false)
@@ -150,7 +150,7 @@ class KeyboardGeometryTest {
     }
 
     @Test fun defaultHeightRecoversAfterTemporaryViewportConstraint() {
-        val small = KeyboardGeometry(400, 400, 1f, 24, landscape = false)
+        val small = KeyboardGeometry(400, 400, 1f, 24)
         val saved = small.save(small.restore(null), heightChanged = false)
         assertEquals(324, KeyboardGeometry(400, 800, 1f, 24).restore(saved).height)
     }
@@ -175,17 +175,48 @@ class KeyboardGeometryTest {
     @Test fun topResizeClampsToHeightLimits() {
         val original = geometry.restore(null)
         assertEquals(original.copy(height = 180), geometry.drag(original, Grip.TOP, 0, 1000))
-        assertEquals(original.copy(height = 481), geometry.drag(original, Grip.TOP, 0, -1000))
+        assertEquals(original.copy(height = 656), geometry.drag(original, Grip.TOP, 0, -1000))
     }
 
-    @Test fun foldingAndUnfoldingRestoresEachProfilesRequestedHeight() {
-        val compact = KeyboardGeometry(360, 820, 1f, 20)
-        val expanded = KeyboardGeometry(800, 1000, 1f, 20)
-        val small = compact.save(compact.restore(null).copy(height = 310))
-        val large = expanded.save(expanded.restore(null).copy(height = 410))
-        val split = KeyboardGeometry(800, 400, 1f, 20)
-        val resized = split.save(split.restore(large).copy(width = 550), large, heightChanged = false)
-        assertEquals(310, compact.restore(small).height)
-        assertEquals(410, expanded.restore(resized).height)
+    @Test fun rotationAndFoldingShareHeightButKeepHorizontalPlacement() {
+        val phone = KeyboardGeometry(360, 820, 1f, 20)
+        val unfolded = KeyboardGeometry(1000, 800, 1f, 20)
+        val saved = phone.save(phone.restore(null).copy(height = 350))
+        val wide = SavedPlacement(.1f, .7f, .5f, 0f, 410f)
+        assertEquals(Placement(100, 700, 350, 0), unfolded.restore(wide, saved.heightDp))
+        assertEquals(350, unfolded.restore(null, saved.heightDp).height)
+        val resized = unfolded.save(unfolded.restore(wide).copy(height = 380))
+        assertEquals(380, phone.restore(saved, resized.heightDp).height)
+    }
+
+    @Test fun splitScreenWidthChangeCannotStoreClampedHeight() {
+        val short = KeyboardGeometry(800, 400, 1f, 20)
+        val shown = short.restore(null, 350f)
+        assertEquals(260, shown.height)
+        val moved = short.save(shown.copy(width = 550), heightChanged = false, sharedHeightDp = 350f)
+        assertEquals(350, KeyboardGeometry(800, 490, 1f, 20).restore(moved).height)
+        assertEquals(700, KeyboardGeometry(1600, 980, 2f, 40).restore(null, moved.heightDp).height)
+    }
+
+    @Test fun migrationPrefersCurrentProfileAndSkipsForeignFractions() {
+        val old = SavedPlacement(0f, 1f, .4f, 0f)
+        val profiles = mapOf("phone" to old, "tablet" to old.copy(heightDp = 410f))
+        assertEquals(320f, geometry.migrationSource(profiles, "phone")!!.second.heightDp!!, 0f)
+        assertEquals(410f, geometry.migrationSource(profiles, "other")!!.second.heightDp!!, 0f)
+        assertEquals(null, geometry.migrationSource(mapOf("phone" to old), "other"))
+    }
+
+    @Test fun sharedHeightSurvivesLateProfileWritesAndClearsOnReset() {
+        val session = PlacementOverrides()
+        val saved = geometry.save(geometry.restore(null).copy(height = 355))
+        session.record("phone", saved, 0)
+        session.reconcile(emptyMap(), 0)
+        assertEquals(355f, session.heightDp!!, 0f)
+        session.record("tablet", null, 0)
+        assertEquals(324f, session.heightDp!!, 0f)
+        session.reconcile(emptyMap(), 1)
+        assertEquals(null, session.heightDp)
+        assertEquals(false, session.record("phone", saved, 0))
+        assertEquals(null, session.heightDp)
     }
 }

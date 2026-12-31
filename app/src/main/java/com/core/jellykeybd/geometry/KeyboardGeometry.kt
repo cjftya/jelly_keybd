@@ -3,6 +3,8 @@ package com.core.jellykeybd.geometry
 import android.content.res.Configuration
 import kotlin.math.roundToInt
 
+internal const val DEFAULT_HEIGHT_DP = 324f
+
 data class SavedPlacement(
     val left: Float,
     val width: Float,
@@ -14,6 +16,8 @@ data class SavedPlacement(
 
 // Keep the latest gesture authoritative until an explicit settings reset.
 internal class PlacementOverrides {
+    var heightDp: Float? = null
+        private set
     private var generation = 0
     private val overrides = mutableMapOf<String, SavedPlacement?>()
 
@@ -21,6 +25,7 @@ internal class PlacementOverrides {
         if (this.generation != generation) {
             this.generation = generation
             overrides.clear()
+            heightDp = null
         }
         return persisted.toMutableMap().apply {
             overrides.forEach { (profile, value) ->
@@ -32,6 +37,7 @@ internal class PlacementOverrides {
     fun record(profile: String, value: SavedPlacement?, generation: Int): Boolean {
         if (this.generation != generation) return false
         overrides[profile] = value
+        heightDp = value?.heightDp ?: DEFAULT_HEIGHT_DP
         return true
     }
 }
@@ -56,25 +62,25 @@ internal class KeyboardGeometry(
     private val viewportWidth: Int,
     private val viewportHeight: Int,
     private val density: Float,
-    navigationBottom: Int,
-    landscape: Boolean = viewportWidth > viewportHeight
+    navigationBottom: Int
 ) {
-    private val maxExtent = (.62f * (viewportHeight - navigationBottom)).roundToInt().coerceAtLeast(1)
+    // Leave space for the editor without scaling the keyboard on every window resize.
+    private val available = (viewportHeight - navigationBottom).coerceAtLeast(1)
+    private val editorSpace = dp(120).coerceAtMost((available * .38f).roundToInt())
+    private val maxExtent = available - editorSpace
     private val minHeight = dp(180).coerceAtMost(maxExtent)
-    // Do not recalculate the requested height when the window temporarily shrinks.
-    private val defaultHeightDp = if (landscape) 288f else 324f
-    private val defaultHeight = (defaultHeightDp * density).roundToInt().coerceIn(minHeight, maxExtent)
     private val minWidth = dp(260).coerceAtMost(viewportWidth)
 
     fun beginHeightPreview(viewHeight: Int) = HeightPreview(viewHeight, maxExtent)
 
-    fun restore(saved: SavedPlacement?): Placement {
+    fun restore(saved: SavedPlacement?, sharedHeightDp: Float? = null): Placement {
+        val heightDp = sharedHeightDp ?: saved?.let(::requestedHeightDp) ?: DEFAULT_HEIGHT_DP
+        val height = (heightDp * density).roundToInt().coerceIn(minHeight, maxExtent)
         if (saved == null) {
             val width = dp(620).coerceAtMost(viewportWidth)
-            return Placement((viewportWidth - width) / 2, width, defaultHeight, 0)
+            return Placement((viewportWidth - width) / 2, width, height, 0)
         }
         val width = (saved.width * viewportWidth).roundToInt().coerceIn(minWidth, viewportWidth)
-        val height = (requestedHeightDp(saved) * density).roundToInt().coerceIn(minHeight, maxExtent)
         val left = (saved.left * viewportWidth).roundToInt().coerceIn(0, viewportWidth - width)
         // Ignore the legacy vertical offset; resizing is always anchored to the bottom.
         return Placement(left, width, height, 0)
@@ -83,14 +89,26 @@ internal class KeyboardGeometry(
     private fun requestedHeightDp(saved: SavedPlacement): Float =
         saved.heightDp ?: (saved.height * viewportHeight / density)
 
+    // Only the current profile's legacy fraction has a meaningful viewport.
+    fun migrationSource(placements: Map<String, SavedPlacement>, profile: String): Pair<String, SavedPlacement>? {
+        placements[profile]?.let { return profile to migrate(it) }
+        return placements.entries.filter { it.value.heightDp != null }
+            .minByOrNull { it.key }?.toPair()
+    }
+
     // Convert once at the first measured viewport; do not migrate a clamped height.
     fun migrate(saved: SavedPlacement): SavedPlacement =
         if (saved.heightDp != null) saved else saved.copy(heightDp = requestedHeightDp(saved))
 
-    fun save(value: Placement, saved: SavedPlacement? = null, heightChanged: Boolean = true): SavedPlacement {
+    fun save(
+        value: Placement,
+        saved: SavedPlacement? = null,
+        heightChanged: Boolean = true,
+        sharedHeightDp: Float? = null
+    ): SavedPlacement {
         // Horizontal adjustments must never persist a temporarily clamped height.
         val heightDp = if (heightChanged) value.height / density
-            else saved?.let(::requestedHeightDp) ?: defaultHeightDp
+            else sharedHeightDp ?: saved?.let(::requestedHeightDp) ?: DEFAULT_HEIGHT_DP
         return SavedPlacement(
             value.left.toFloat() / viewportWidth, value.width.toFloat() / viewportWidth,
             (heightDp * density / viewportHeight), 0f, heightDp
